@@ -1,0 +1,18 @@
+# Track only the tool itself. Everything else in this folder -- the replay
+# database, publish.json, the built site in public/, overlay pages, previews --
+# is personal or generated. It is never pushed, and an update never touches it.
+/*
+!/.gitignore
+!/.gitattributes
+!/slippi_stats/
+!/tests/
+!/update.py
+!/*.bat
+!/README.md
+!/SETUP.md
+!/ratings.csv
+# John's side only.
+/release.bat
+/no-updates
+__pycache__/
+*.pyc
