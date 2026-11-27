@@ -249,13 +249,13 @@ def find_split(names, wanted):
 
 # --- drawing --------------------------------------------------------------
 
-def _ends_svg(rows):
+def _ends_svg(rows, width=520):
     """One bar per split: how many runs took their first hit there."""
     ended = sum(r["died"] for r in rows)
     if not ended:
         return '<p class="empty">No run has ended on a hit yet.</p>'
     label_w = charts.auto_label_w(rows, "name")
-    width, row_h, pad_r, top = 900, 26, 90, 4
+    row_h, pad_r, top = 26, 70, 4
     plot_w = width - label_w - pad_r
     most = max(r["died"] for r in rows)
     height = top + row_h * len(rows) + 4
@@ -283,13 +283,13 @@ def _ends_svg(rows):
     return "".join(out)
 
 
-def _hits_svg(rows):
+def _hits_svg(rows, width=520):
     """One bar per split: hits per run that played it."""
     played = [r for r in rows if r["played"]]
     if not played or not any(r["hits"] for r in played):
         return '<p class="empty">No hits yet.</p>'
     label_w = charts.auto_label_w(rows, "name")
-    width, row_h, pad_r, top = 900, 26, 150, 4
+    row_h, pad_r, top = 26, 140, 4
     plot_w = width - label_w - pad_r
     most = max(r["per_run"] or 0 for r in rows) or 1
     height = top + row_h * len(rows) + 4
@@ -683,6 +683,10 @@ def render(rows, nav=None, site_title=None, title="Hitless runs", profile=None,
             if where == "stats":
                 body.append(report._decor_card(460, 240))
 
+        # Side by side: the same splits down both, so the eye can run across
+        # from where runs end to where the hits pile up. .cols stacks them
+        # again on a narrow screen.
+        body.append('<div class="cols">')
         body.append(report._card(
             "Where the first hit lands",
             "How many runs took their first hit at each split. In a hitless attempt, "
@@ -696,8 +700,7 @@ def render(rows, nav=None, site_title=None, title="Hitless runs", profile=None,
                  else "%.0f%%" % (r["rate"] * 100)),
                 ("median_clear_ms", "Median clear", True,
                  lambda r: fmt_ms(r["median_clear_ms"]) if r["median_clear_ms"] else "--"),
-            ]),
-            feature=True))
+            ])))
 
         body.append(report._card(
             "Hits per split",
@@ -713,6 +716,7 @@ def render(rows, nav=None, site_title=None, title="Hitless runs", profile=None,
                 ("clean", "Clean", True, lambda r: "--" if r["clean"] is None
                  else "%.0f%%" % (r["clean"] * 100)),
             ])))
+        body.append('</div>')
 
         stream_rows = []
         for g in reversed(groups):
