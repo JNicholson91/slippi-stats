@@ -15,7 +15,8 @@
     },
     {
       "id": "dk-to-diamond",
-      "code": "WITCH#0",
+      "code": "BUG#0",
+      "site": "WITCH#0",
       "name": "Donkey Kong to Diamond",
       "short": "DK to Diamond",
       "goal": "Diamond 1",

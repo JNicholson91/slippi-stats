@@ -673,7 +673,10 @@ def cmd_publish(args):
             print("Fix the \"data\" path for that page in publish.json -- it should be")
             print("the data folder inside hitless-recorder. The other pages published fine.")
 
-    empty = [p for p in written if p.get("kind") != "hitless" and not p["games"]]
+    # A challenge page with no games yet is normal (not started, or a new
+    # account); the heads-up is for a mistyped code on an ordinary page.
+    empty = [p for p in written if p.get("kind") != "hitless" and not p["games"]
+             and not p.get("challenge")]
     if empty:
         codes = stats_mod.list_codes(conn, limit=6)
         print()
@@ -764,6 +767,20 @@ def cmd_overlay(args):
     if not code:
         top = stats_mod.list_codes(conn, limit=1)
         code = top[0]["code"] if top else None
+    if args.challenge and code:
+        # Follow the live challenge onto whatever account it is played on.
+        base = os.path.dirname(os.path.abspath(args.db))
+        cfg_path = publish_mod.config_path(args.db)
+        config = publish_mod.load_config(cfg_path) if os.path.exists(cfg_path) else {}
+        try:
+            followed = challenge_mod.live_code(
+                conn, publish_mod.load_challenges(base, config), code)
+        except publish_mod.PublishError as exc:
+            print("  challenges.json: %s -- showing %s" % (exc, code))
+            followed = None
+        if followed and followed != code:
+            print("  Following the current challenge: %s instead of %s" % (followed, code))
+            code = followed
     root = args.root or index_mod.get_meta(conn, "root")
     conn.close()
     if not code:
@@ -958,6 +975,9 @@ def build_parser():
                    help="never contact slippi.gg; show the last known rank")
     q.add_argument("--open", action="store_true",
                    help="open the overlay list in a browser")
+    q.add_argument("--challenge", action="store_true",
+                   help="show the account the current challenge for CODE's site is "
+                        "played on (from challenges.json), if it is a different one")
     _add_filter_args(q)
     q.set_defaults(func=cmd_overlay)
 

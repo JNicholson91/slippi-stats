@@ -667,6 +667,15 @@ site picks it up on her next publish with no edit to her `publish.json`.
 
 - `goal` is a rank name or a plain rating. `character` is one character or
   `"random"`. `start` may be `null` while it is being decided.
+- `code` is the account the challenge is played on, and `site` is whose site
+  it goes on. `site` defaults to `code`. DK to Diamond is played on BUG#0 but
+  lives on WITCH#0's site: `"code": "BUG#0", "site": "WITCH#0"`. Its games,
+  rating readings and rank all come from BUG#0.
+- `overlay CODE --challenge` shows the account the live challenge on CODE's
+  site is played on, if that is a different one. `overlay.bat` and
+  `stream-start.bat` use it, so Alice's stream overlay follows each challenge
+  to its account with no edit on her side. With no live challenge it shows
+  CODE.
 - "Complete" is the first rating reading at or over the goal, on or after the
   start. It is stamped and stays stamped if the rating drops back, and the
   challenge's games and readings stop there, so the page becomes the run's
@@ -806,8 +815,8 @@ them from its OBS Studio triggers, **Streaming Started** and **Streaming
 Stopped**, with Core → System → Run a Program. SETUP.md walks Alice through it.
 Both update first, as the other .bat files do, and neither waits for a key.
 
-- start: launches `overlay WITCH#0 --ranked --window stream` without opening a
-  browser. If `..\hitless-recorder` exists, it updates the recorder and runs
+- start: launches `overlay WITCH#0 --challenge --ranked --window stream`
+  without opening a browser. If `..\hitless-recorder` exists, it updates the recorder and runs
   `hitless watch`. Each runs in its own minimised window. Running it twice is
   harmless: a second server cannot bind the port and a second recorder refuses
   its lock, so the duplicate closes. Nothing has to be up first, because the

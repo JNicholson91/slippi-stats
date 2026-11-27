@@ -34,11 +34,11 @@ from .parser import normalize_code
 
 FILE_NAME = "challenges.json"
 RANDOM = "random"
-FIELDS = ("id", "type", "code", "name", "short", "goal", "character", "rules",
+FIELDS = ("id", "type", "code", "site", "name", "short", "goal", "character", "rules",
           "start", "end", "completed", "completed_rating")
 # A "hitless" challenge is a page built from hitless-recorder's attempt log
 # rather than from replays; it takes the hitless page's own settings.
-HITLESS_FIELDS = ("id", "type", "code", "name", "short", "rules", "start",
+HITLESS_FIELDS = ("id", "type", "code", "site", "name", "short", "rules", "start",
                   "data", "profile", "milestone")
 TYPES = ("melee", "hitless")
 DEFAULT_HITLESS_DATA = "../hitless-recorder/data"
@@ -129,6 +129,7 @@ def normalise(raw):
                                  'on, e.g. "WITCH#0"' % cid)
         return {
             "id": cid, "type": "hitless", "code": normalize_code(raw["code"]),
+            "site": normalize_code(raw.get("site") or raw["code"]),
             "name": name, "short": str(raw.get("short") or name).strip(),
             "rules": str(raw.get("rules") or "").strip(),
             "start": _date(raw.get("start"), "start", cid),
@@ -148,6 +149,10 @@ def normalise(raw):
         "id": cid,
         "type": "melee",
         "code": normalize_code(raw["code"]),
+        # Whose site the page goes on. Usually the same player, but a
+        # challenge can be played on a second account (DK to Diamond is
+        # BUG#0) and still belong on WitchStats.
+        "site": normalize_code(raw.get("site") or raw["code"]),
         "name": name,
         "short": str(raw.get("short") or name).strip(),
         "goal": raw["goal"],
@@ -378,6 +383,23 @@ def progress(conn, challenge, today=None):
     last_day = end if end and end < today else today
     out["day"] = (date.fromisoformat(last_day) - date.fromisoformat(start)).days + 1
     return out
+
+
+def live_code(conn, challenges, site, today=None):
+    """The connect code the live Melee challenge on `site` is played on.
+
+    Live = not complete: under way or not started yet. The first such challenge
+    in challenges.json order wins. None when there is none, so the caller keeps
+    the code it was given. This is what lets the stream overlay follow a
+    challenge onto a second account without anyone editing a .bat file.
+    """
+    site = normalize_code(site)
+    for ch in challenges.values():
+        if is_hitless(ch) or ch["site"] != site:
+            continue
+        if progress(conn, ch, today=today)["status"] != "complete":
+            return ch["code"]
+    return None
 
 
 def describe(challenge, prog):

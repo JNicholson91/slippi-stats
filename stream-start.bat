@@ -35,7 +35,7 @@ if not "%~1"=="--updated" (
 )
 
 echo   Starting the stats overlays...
-start "WitchStats overlays" /min %PY% -m slippi_stats overlay WITCH#0 --ranked --window stream
+start "WitchStats overlays" /min %PY% -m slippi_stats overlay WITCH#0 --challenge --ranked --window stream
 
 set "REC=%~dp0..\hitless-recorder"
 if not exist "%REC%\hitless\__main__.py" goto :done

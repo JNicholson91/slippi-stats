@@ -281,7 +281,7 @@ def plan_pages(conn, config, challenges, today=None, opts=None):
             raise PublishError(
                 'page %r is a challenge page, so its games come from the challenge '
                 '-- take "filters" off it.' % page.get("file", "?"))
-        page.setdefault("code", challenges[cid]["code"])
+        page["code"] = challenges[cid]["code"]
         page.setdefault("title", challenges[cid]["short"])
         explicit.add(cid)
 
@@ -300,7 +300,7 @@ def plan_pages(conn, config, challenges, today=None, opts=None):
     auto = []                     # (page, live?) in challenges.json order
     if config.get("challenge_pages", True) is not False:
         for cid, ch in challenges.items():
-            if cid in explicit or ch["code"] not in min_games:
+            if cid in explicit or ch["site"] not in min_games:
                 continue
             if challenge_mod.is_hitless(ch):
                 auto.append((_hitless_page(cid, ch, configured_hitless), True))
@@ -308,13 +308,12 @@ def plan_pages(conn, config, challenges, today=None, opts=None):
             prog = challenge_mod.progress(conn, ch, today=today)
             progs[cid] = prog
             page = {"file": "%s.html" % cid, "title": ch["short"], "code": ch["code"],
-                    "challenge": cid, "min_games": min_games[ch["code"]], "auto": True}
+                    "challenge": cid, "min_games": min_games[ch["site"]], "auto": True}
             auto.append((page, prog["status"] != "complete"))
 
     only = bool(opts.get("challenges_only")) and bool(auto)
     if only:
-        covered = {p["code"] for p, _live in auto if p.get("code")}
-        covered |= {challenges[p["challenge"]]["code"] for p, _l in auto}
+        covered = {challenges[p["challenge"]]["site"] for p, _l in auto}
         kept = []
         for page in pages:
             code = melee_code(page)
@@ -340,7 +339,8 @@ def plan_pages(conn, config, challenges, today=None, opts=None):
                 if page.get("file") != "index.html":
                     continue
                 code = melee_code(page)
-                home = next((lp for lp in melee_live if lp["code"] == code), None)
+                home = next((lp for lp in melee_live
+                             if challenges[lp["challenge"]]["site"] == code), None)
                 if home:
                     taken = {p.get("file") for p in pages + live + done}
                     moved = dict(page, file=_free_name("ranked.html", taken))
@@ -361,7 +361,7 @@ def plan_pages(conn, config, challenges, today=None, opts=None):
     for page in planned:
         cid = page.get("challenge")
         if cid in progs and progs[cid]["status"] != "complete":
-            current.setdefault(challenges[cid]["code"], page)
+            current.setdefault(challenges[cid]["site"], page)
     for page in planned:
         code = melee_code(page)
         if code in current:
@@ -462,11 +462,17 @@ def build_site(conn, config, out_dir, fetch_rank=True, on_rank=None, base_dir=No
                 on_rank(code, data, error)
         return ranks[code]
 
+    sites = set()
     for page in config["pages"]:
         if isinstance(page, dict) and not is_hitless(page):
             code = page.get("code") or (challenges.get(page.get("challenge")) or {}).get("code")
             if code:
                 rank_for(normalize_code(code))
+                sites.add(normalize_code(code))
+    # A challenge played on another account needs that account's rank too.
+    for ch in challenges.values():
+        if not challenge_mod.is_hitless(ch) and ch["site"] in sites:
+            rank_for(ch["code"])
     try:
         opts = challenge_mod.options(base_dir, config)
     except challenge_mod.ChallengeError as exc:

@@ -394,5 +394,52 @@ class TestChallengesOnly(_Climb):
         self.assertEqual(sorted(os.listdir(out)), ["index.html", "mine.html"])
 
 
+class TestSecondAccount(_Climb):
+    """DK to Diamond is played on BUG#0 but belongs on WITCH#0's site."""
+
+    def setUp(self):
+        super().setUp()
+        _game(self.dir, 50, "2026-12-02T22:00:00Z", 1, won=True, code="BUG#0")
+        index.build_index(self.dir, self.db, tz=timezone.utc)
+        self.challenges = {"random-to-plat": challenge.normalise(RTP),
+                           "dk-to-diamond": challenge.normalise(
+                               dict(DK, code="BUG#0", site="WITCH#0", start="2026-12-01")),
+                           "ds2-hitless": challenge.normalise(DS2)}
+
+    def test_site_defaults_to_code(self):
+        self.assertEqual(challenge.normalise(DK)["site"], "WITCH#0")
+
+    def test_the_page_lands_on_her_site_with_bugs_games(self):
+        cfg = publish.default_config("WITCH#0")
+        pages, _ = publish.plan_pages(self.conn, cfg, self.challenges, today="2026-12-05",
+                                      opts={"challenges_only": True})
+        dk = next(p for p in pages if p.get("challenge") == "dk-to-diamond")
+        self.assertEqual((dk["file"], dk["code"]), ("index.html", "BUG#0"))
+        prog = challenge.progress(self.conn, self.challenges["dk-to-diamond"],
+                                  today="2026-12-05")
+        f = stats.Filters(**challenge.filters_for(self.challenges["dk-to-diamond"], prog))
+        self.assertEqual(stats.overview(self.conn, "BUG#0", f)["games"], 1)
+
+    def test_the_overlay_follows_the_live_challenge(self):
+        self.assertEqual(challenge.live_code(self.conn, self.challenges, "witch#0",
+                                             today="2026-12-05"), "BUG#0")
+        self.assertIsNone(challenge.live_code(self.conn, self.challenges, "CROW#423",
+                                              today="2026-12-05"))
+
+    def test_a_brand_new_account_still_builds(self):
+        """No games and no rating yet on the new account: the page says so
+        rather than failing the publish."""
+        chs = dict(self.challenges)
+        chs["dk-to-diamond"] = challenge.normalise(dict(DK, code="NEW#1", site="WITCH#0"))
+        with open(os.path.join(self.dir, challenge.FILE_NAME), "w") as fh:
+            json.dump({"challenges_only": True,
+                       "challenges": [RTP, dict(DK, code="NEW#1", site="WITCH#0")]}, fh)
+        out = os.path.join(self.dir, "public")
+        written = publish.build_site(self.conn, publish.default_config("WITCH#0"), out,
+                                     fetch_rank=False, base_dir=self.dir)
+        dk = next(w for w in written if w.get("challenge") == "dk-to-diamond")
+        self.assertEqual((dk["file"], dk["games"]), ("index.html", 0))
+
+
 if __name__ == "__main__":
     unittest.main()

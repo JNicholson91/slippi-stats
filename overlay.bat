@@ -31,7 +31,7 @@ set "ARGS=%ARGS:--updated=%"
 echo(
 echo   Starting the stream overlays. Leave this window open while you stream.
 echo(
-%PY% -m slippi_stats overlay WITCH#0 --ranked --window stream --open
+%PY% -m slippi_stats overlay WITCH#0 --challenge --ranked --window stream --open
 if errorlevel 1 goto :failed
 exit /b 0
 
