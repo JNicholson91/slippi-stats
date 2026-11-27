@@ -208,7 +208,7 @@ def _seconds_between(earlier, later):
         return float("inf")
 
 
-def timeline(conn, code, mode=None, window_hours=24, filters=None):
+def timeline(conn, code, mode=None, window_hours=24, filters=None, keep=None):
     """Readings in order, each carrying its sitting and its change.
 
     Two different windows meet on one row and they are not the same thing:
@@ -221,6 +221,10 @@ def timeline(conn, code, mode=None, window_hours=24, filters=None):
 
     code = normalize_code(code)
     rows = history(conn, code)
+    if keep is not None:
+        # Filtered before deltas are worked out, so a dropped reading leaves
+        # no phantom -512 / +478 pair behind it.
+        rows = [r for r in rows if keep(r)]
     if not rows:
         return []
 
@@ -266,7 +270,7 @@ def timeline(conn, code, mode=None, window_hours=24, filters=None):
     return out
 
 
-def by_session(conn, code, mode=None, window_hours=24, filters=None):
+def by_session(conn, code, mode=None, window_hours=24, filters=None, keep=None):
     """One point per sitting instead of one per reading.
 
     The overlay takes a reading after every set, which is right for the log
@@ -282,7 +286,7 @@ def by_session(conn, code, mode=None, window_hours=24, filters=None):
     previous point on the chart.
     """
     rows = timeline(conn, code, mode=mode, window_hours=window_hours,
-                    filters=filters)
+                    filters=filters, keep=keep)
     if not rows:
         return []
 

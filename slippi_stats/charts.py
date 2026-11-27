@@ -68,6 +68,13 @@ def _tip(row, label_key, extra=""):
         row.get("wins", 0), row.get("losses", 0), extra))
 
 
+def _ci_tip(row):
+    lo, hi = _interval(row)
+    if lo is None:
+        return ""
+    return " -- likely %.0f-%.0f%%" % (lo * 100, hi * 100)
+
+
 def _open_svg(width, height):
     """Cap the drawing at its natural width so a one-row chart cannot balloon."""
     return ('<svg class="chart" viewBox="0 0 %d %d" role="img" '
@@ -105,8 +112,22 @@ def _icon_and_label(row, label_key, label_w, mid, icon):
     return "".join(out)
 
 
+def _interval(row):
+    """The 95% range for a row, computed if the query did not carry one."""
+    lo, hi = row.get("ci_low"), row.get("ci_high")
+    if lo is None or hi is None:
+        from .stats import wilson
+        lo, hi = wilson(row.get("wins") or 0, row.get("games") or 0)
+    return lo, hi
+
+
+def _is_thin(row, thin):
+    return bool(thin) and (row.get("games") or 0) < thin
+
+
 def win_rate_bars(rows, label_key, width=560, row_h=28, label_w=150,
-                  empty="No games matched.", icon=False, href=None):
+                  empty="No games matched.", icon=False, href=None,
+                  thin=None, ci=False):
     """Horizontal win-rate bars, one row per category, with an 'even' reference.
 
     Bar length is win rate; the count sits at the end of the bar as a direct
@@ -117,6 +138,10 @@ def win_rate_bars(rows, label_key, width=560, row_h=28, label_w=150,
     keyboard like any other link, which is why the drill-down is built from
     them rather than from click handlers -- the page keeps working with no
     JavaScript at all.
+
+    `ci` draws each row's 95% interval as a thin line through the bar, and
+    rows under `thin` games are faded -- the two ways the page says "this one
+    could easily be noise" without a footnote.
     """
     rows = [r for r in rows if r.get("games")]
     if not rows:
@@ -156,14 +181,24 @@ def win_rate_bars(rows, label_key, width=560, row_h=28, label_w=150,
         link = href(r) if href else None
         if link:
             out.append('<a href="%s" class="row-link">' % escape(link))
-        out.append('<g class="mark"%s data-tip="%s">'
-                   % ("" if link else ' tabindex="0"', _tip(r, label_key)))
+        out.append('<g class="mark%s"%s data-tip="%s">'
+                   % (" thin" if _is_thin(r, thin) else "",
+                      "" if link else ' tabindex="0"',
+                      _tip(r, label_key, _ci_tip(r) if ci else "")))
         out.append('<rect x="0" y="%.1f" width="%d" height="%d" fill="transparent"/>'
                    % (y - 5, width, row_h))
         out.append(_icon_and_label(r, label_key, label_w, mid, icon))
         out.append('<path d="%s" fill="%s"/>' % (_bar_h(plot_x0, y, x1, bar_h), SERIES))
+        label_x = x1
+        if ci:
+            lo, hi = _interval(r)
+            if lo is not None:
+                xa, xb = plot_x0 + plot_w * lo, plot_x0 + plot_w * hi
+                out.append('<path class="ci" d="M%.1f %.1fH%.1fM%.1f %.1fV%.1fM%.1f %.1fV%.1f"/>'
+                           % (xa, mid, xb, xa, mid - 4, mid + 4, xb, mid - 4, mid + 4))
+                label_x = max(x1, xb)
         out.append('<text x="%.1f" y="%.1f" class="val">%s <tspan class="n">(%d)</tspan>'
-                   '</text>' % (x1 + 8, mid + 4, _pct(r.get("win_rate")),
+                   '</text>' % (label_x + 8, mid + 4, _pct(r.get("win_rate")),
                                 r.get("games", 0)))
         out.append('</g>')
         if link:
@@ -256,8 +291,11 @@ def count_bars(rows, label_key, width=900, row_h=26, label_w=150,
 
 
 def win_rate_columns(rows, label_key, width=560, height=230, empty="No games.",
-                     label_chars=3):
-    """Vertical win-rate columns -- for naturally ordered categories (weekday, hour)."""
+                     label_chars=3, thin=None, ci=False):
+    """Vertical win-rate columns -- for naturally ordered categories (weekday, hour).
+
+    `thin` and `ci` work as they do on win_rate_bars.
+    """
     rows = [r for r in rows if r.get("games")]
     if not rows:
         return '<p class="empty">%s</p>' % escape(empty)
@@ -289,13 +327,23 @@ def win_rate_columns(rows, label_key, width=560, height=230, empty="No games.",
         x = cx - bar_w / 2.0
         rate = r.get("win_rate") or 0.0
         y1 = base_y - plot_h * rate
-        out.append('<g class="mark" tabindex="0" data-tip="%s">' % _tip(r, label_key))
+        out.append('<g class="mark%s" tabindex="0" data-tip="%s">'
+                   % (" thin" if _is_thin(r, thin) else "",
+                      _tip(r, label_key, _ci_tip(r) if ci else "")))
         out.append('<rect x="%.1f" y="%d" width="%.1f" height="%.1f" fill="transparent"/>'
                    % (cx - slot / 2.0, top, slot, plot_h + 20))
         out.append('<path d="%s" fill="%s"/>' % (_bar_v(x, base_y, y1, bar_w), SERIES))
+        label_y = y1
+        if ci:
+            lo, hi = _interval(r)
+            if lo is not None:
+                ya, yb = base_y - plot_h * lo, base_y - plot_h * hi
+                out.append('<path class="ci" d="M%.1f %.1fV%.1fM%.1f %.1fH%.1fM%.1f %.1fH%.1f"/>'
+                           % (cx, ya, yb, cx - 4, ya, cx + 4, cx - 4, yb, cx + 4))
+                label_y = min(y1, yb)
         if label_values:
             out.append('<text x="%.1f" y="%.1f" class="val mid">%s</text>'
-                       % (cx, y1 - 7, _pct(r.get("win_rate"))))
+                       % (cx, label_y - 7, _pct(r.get("win_rate"))))
         text = _label(r, label_key)
         out.append('<text x="%.1f" y="%.1f" class="cat mid">%s</text>'
                    % (cx, base_y + 17,
@@ -453,13 +501,16 @@ def _rating_axis(values, target=5):
 
 
 def rating_line(rows, width=900, height=300, icon=True, tiers=None, goal=None,
-                empty="No rating readings yet."):
+                empty="No rating readings yet.", seasons=None):
     """Rating over time, each point wearing that session's character.
 
     x is real elapsed time, not reading number, so a fortnight's gap looks like
     a fortnight. `tiers` is a list of (rating, name) drawn as rank cutoffs, and
     `goal` is one (rating, name) picked out as the target -- the axis stretches
     to include it, because a goal you cannot see on the chart is not a goal.
+    `seasons` is a list of timestamps where a new ranked season began; each
+    inside the plotted span gets a labelled marker, so a reset reads as an
+    event rather than as a collapse.
     """
     rows = [r for r in rows if r.get("rating") is not None and r.get("taken_at")]
     if len(rows) < 2:
@@ -542,6 +593,16 @@ def rating_line(rows, width=900, height=300, icon=True, tiers=None, goal=None,
                    % (left, y, left + plot_w, y, GOAL))
         out.append('<text x="%.1f" y="%.1f" class="goal">%s</text>'
                    % (left + plot_w + 8, y + 4, escape(goal[1])))
+
+    for stamp in seasons or []:
+        t = epoch({"taken_at": stamp})
+        if not times[0] <= t <= times[-1]:
+            continue
+        x = px(t)
+        out.append('<line class="season" x1="%.1f" y1="%d" x2="%.1f" y2="%.1f"/>'
+                   % (x, top - 6, x, base_y))
+        out.append('<text x="%.1f" y="%d" class="tick season-label">new season</text>'
+                   % (x + 5, top + 6))
 
     points = " ".join("%.1f,%.1f" % (px(t), py(v)) for t, v in zip(times, values))
     out.append('<polyline points="%s" fill="none" stroke="%s" stroke-width="2" '
@@ -629,6 +690,66 @@ _HAT_OUTLINE = [
 ]
 # Sits clear of the brim so the two do not read as one tangle of points.
 _HAT_BAND = [(32, 40), (45, 42), (58, 40)]
+
+
+def _short_tier(name):
+    return name.replace("Platinum", "Plat").replace("Diamond", "Dia")
+
+
+def progress_track(start, current, best, goal, goal_name, tiers=None, width=900,
+                   complete=False):
+    """The road from where a challenge began to its goal, with the rank steps on it.
+
+    One filled bar from the starting rating to the current one, the rank
+    cut-offs in between as labelled ticks, and a small mark for the best
+    reading so far. Before a challenge starts there is no starting rating, so
+    the road begins at the floor of the current rank instead. A finished
+    challenge is drawn full, in the status green.
+    """
+    if current is None or goal is None:
+        return ""
+    if start is None:
+        floors = [t for t, _n in (tiers or []) if t <= current]
+        start = max(floors) if floors else current
+    left = min(start, current, goal - 1.0)
+    right = max(goal, current)
+    span = (right - left) or 1.0
+    pad_l, pad_r = 12, 12
+    plot_w = width - pad_l - pad_r
+    height, track_y, track_h = 74, 30, 12
+
+    def px(v):
+        return pad_l + plot_w * (min(max(v, left), right) - left) / span
+
+    out = [_open_svg(width, height)]
+    out.append('<rect class="track" x="%d" y="%d" width="%d" height="%d" rx="6"/>'
+               % (pad_l, track_y, plot_w, track_h))
+    fill_to = right if complete else current
+    if fill_to > start:
+        out.append('<rect class="%s" x="%.1f" y="%d" width="%.1f" height="%d" rx="6"/>'
+                   % ("track-done" if complete else "track-fill",
+                      px(start), track_y, px(fill_to) - px(start), track_h))
+    for rating, name in tiers or []:
+        if left < rating < goal:
+            x = px(rating)
+            out.append('<line class="track-tick" x1="%.1f" y1="%d" x2="%.1f" y2="%d"/>'
+                       % (x, track_y - 4, x, track_y + track_h + 4))
+            out.append('<text class="tick mid" x="%.1f" y="%d">%s</text>'
+                       % (x, track_y + track_h + 18, escape(_short_tier(name))))
+    if best is not None and best > current and not complete:
+        x = px(best)
+        out.append('<g class="mark" tabindex="0" data-tip="Best so far: %.1f">'
+                   '<line class="track-best" x1="%.1f" y1="%d" x2="%.1f" y2="%d"/></g>'
+                   % (best, x, track_y - 6, x, track_y + track_h + 6))
+    if not complete:
+        out.append('<g class="mark" tabindex="0" data-tip="Now: %.1f">'
+                   '<circle class="track-now" cx="%.1f" cy="%.1f" r="8"/></g>'
+                   % (current, px(current), track_y + track_h / 2.0))
+    out.append('<text class="tick" x="%d" y="%d">%.0f</text>' % (pad_l, track_y - 10, left))
+    out.append('<text class="goal" x="%d" y="%d" text-anchor="end">%s &middot; %.0f</text>'
+               % (width - pad_r, track_y - 10, escape(goal_name), goal))
+    out.append("</svg>")
+    return "".join(out)
 
 
 def witch_hat(width=520, height=230, label="Witch hat"):
@@ -764,7 +885,7 @@ def icon_name(name, count=None, tied=0):
                 % (mark, escape(label), tail))
 
 
-def table(rows, columns, empty="Nothing to show."):
+def table(rows, columns, empty="Nothing to show.", row_class=None):
     """The table view every chart is required to have an accessible twin of."""
     if not rows:
         return '<p class="empty">%s</p>' % escape(empty)
@@ -779,6 +900,8 @@ def table(rows, columns, empty="Nothing to show."):
                     val if isinstance(val, Html) else escape(str(val)))
             cells.append('<td%s>%s</td>' % (' class="num"' if numeric else "",
                                             text))
-        body.append("<tr>%s</tr>" % "".join(cells))
+        cls = row_class(r) if row_class else None
+        body.append("<tr%s>%s</tr>" % (' class="%s"' % escape(cls) if cls else "",
+                                       "".join(cells)))
     return ('<table class="grid"><thead><tr>%s</tr></thead><tbody>%s</tbody></table>'
             % (head, "".join(body)))

@@ -14,6 +14,7 @@ import sys
 import webbrowser
 from datetime import datetime
 
+from . import challenge as challenge_mod
 from . import index as index_mod
 from . import overlay as overlay_mod
 from . import report as report_mod
@@ -591,6 +592,15 @@ def cmd_publish(args):
         out_dir = os.path.join(os.path.dirname(cfg_path),
                                config.get("output_dir", "public"))
         _print_checks(config, out_dir)
+        try:
+            found = publish_mod.load_challenges(os.path.dirname(cfg_path), config)
+        except publish_mod.PublishError as exc:
+            print()
+            print("challenges.json has a problem: %s" % exc)
+            return
+        if found:
+            print()
+            print("Challenges: %s" % ", ".join(found))
         return
 
     try:
@@ -630,11 +640,13 @@ def cmd_publish(args):
 
     conn = _open_db(args)
     out_dir = os.path.join(os.path.dirname(cfg_path), config.get("output_dir", "public"))
+    retired = []
     try:
         written = publish_mod.build_site(conn, config, out_dir,
                                          fetch_rank=not args.no_rank,
                                          on_rank=show_rank,
-                                         base_dir=os.path.dirname(cfg_path))
+                                         base_dir=os.path.dirname(cfg_path),
+                                         retired=retired)
     except publish_mod.PublishError as exc:
         conn.close()
         sys.exit(str(exc))
@@ -646,6 +658,14 @@ def cmd_publish(args):
                                              " (%s)" % page["profile"] if page.get("profile") else ""))
         else:
             print("  %-22s %s games" % (page["file"], "{:,}".format(page["games"])))
+            if page.get("summary"):
+                print("  %-22s %s" % ("", page["summary"]))
+    if retired:
+        print("Took down pages no longer in the menu: %s" % ", ".join(retired))
+    for page in written:
+        if page.get("kind") == "hitless" and page.get("note"):
+            print()
+            print("Heads up: %s: %s" % (page["file"], page["note"]))
     for page in written:
         if page.get("kind") == "hitless" and page.get("problem"):
             print()
@@ -689,6 +709,27 @@ def cmd_publish(args):
     url = publish_mod.pages_url(config.get("remote", ""))
     print("Pushed. Live at %s" % (url or "your Pages URL")
           + (" (first deploy can take a minute)" if url else ""))
+
+
+def cmd_challenge(args):
+    """Where each challenge in challenges.json stands."""
+    base = os.path.dirname(os.path.abspath(args.db))
+    cfg_path = publish_mod.config_path(args.db)
+    config = publish_mod.load_config(cfg_path) if os.path.exists(cfg_path) else {}
+    try:
+        challenges = publish_mod.load_challenges(base, config)
+    except publish_mod.PublishError as exc:
+        sys.exit(str(exc))
+    if not challenges:
+        print("No challenges yet. Add one to %s." % challenge_mod.FILE_NAME)
+        return
+    conn = _open_db(args)
+    for cid, ch in challenges.items():
+        prog = None if challenge_mod.is_hitless(ch) else challenge_mod.progress(conn, ch)
+        print("%-16s %s" % (cid, challenge_mod.describe(ch, prog)))
+        if ch.get("rules"):
+            print("%-16s rules: %s" % ("", ch["rules"]))
+    conn.close()
 
 
 def cmd_report(args):
@@ -870,6 +911,9 @@ def build_parser():
                    help="with --setup, throw away publish.json and start over")
     q.add_argument("--quiet", action="store_true")
     q.set_defaults(func=cmd_publish)
+
+    q = sub.add_parser("challenge", help="where each challenge in challenges.json stands")
+    q.set_defaults(func=cmd_challenge)
 
     q = sub.add_parser("report", help="write an HTML dashboard")
     q.add_argument("code")

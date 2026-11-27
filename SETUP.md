@@ -93,9 +93,45 @@ games, rebuilds the page and uploads it. Give it a minute, then refresh.
 You can run it as often as you like. If nothing new has happened it just says so
 and stops.
 
+### Let Streamer.bot do it for you
+
+Streamer.bot can do the start and the end of every stream for you, so you never
+have to remember. It needs its OBS connection, which you already have from the
+scene commands. You set this up once, in about five minutes.
+
+**When the stream starts** it opens the stats overlays and the hitless recorder,
+each in a small minimised window. Leave those windows alone while you stream.
+Starting them twice does no harm: the second copy notices the first and closes.
+
+**When the stream ends** it publishes your site. A window opens for a minute and
+closes by itself. If the site didn't update, open `publish.log` in this folder:
+the newest entry is at the bottom and says what went wrong.
+
+You make two actions in Streamer.bot, one for each event:
+
+1. Go to the **Actions** tab. Right-click in the Actions list, choose **Add**,
+   name it `WitchStats stream start`, and press OK.
+2. With that action selected, right-click in the **Sub-Actions** box and pick
+   **Core → System → Run a Program**.
+   - **Command:** the full path to `stream-start.bat` in this folder, e.g.
+     `C:\Users\<you>\Documents\slippi-stats\stream-start.bat`
+   - **Working Directory:** this folder, e.g.
+     `C:\Users\<you>\Documents\slippi-stats`
+   - Leave the rest empty and press OK.
+3. Right-click in the **Triggers** box and pick **OBS Studio → Streaming Started**.
+4. Make a second action the same way: name it `WitchStats stream end`, set its
+   Command to `stream-end.bat` (same folder), and give it the
+   **OBS Studio → Streaming Stopped** trigger.
+
+To test it, right-click each action and pick **Test**. The first should open the
+two minimised windows, and the second should publish.
+
+You can still double-click `publish.bat` whenever you like. It does the same
+thing.
+
 ### Updates happen by themselves
 
-`publish.bat`, `overlay.bat` and `check.bat` check for a new version every time
+`publish.bat`, `overlay.bat`, `check.bat` and the two stream files check for a new version every time
 you open them and update themselves first, showing a line like:
 
     [ok] updated:
@@ -107,7 +143,7 @@ update, it says so and carries on with the version you have. Your replays,
 
 ### Your Dark Souls 2 page
 
-The **DS2 Hitless** tab is built from the hitless recorder (the `record.bat` you
+The **DS2 Any% Hitless** tab is built from the hitless recorder (the `record.bat` you
 run alongside AutoHitCounter). There is nothing extra to do: the same
 `publish.bat` updates it after every stream, Melee or Dark Souls or both. A
 stream with no Melee games just adds your DS2 attempts, and the other way round.
@@ -250,12 +286,23 @@ from one reading to the next; nothing breaks.
 
 The chart also draws the rank cutoffs, so you can see how close the next one is.
 
-### Your Platinum challenge
+### Your challenge pages
 
-The Platinum 1 target is already set up — it shows on the chart as a green line
-with how far you have left to climb. To aim somewhere else, open `publish.json`
-in Notepad and change `"goal_rank"` to any rank you like, e.g. `"Gold 3"` or
-`"Diamond 1"`. Save, run `publish.bat`.
+Your site is your challenges, one tab each:
+
+- **Random to Plat**: stamped "Completed 2026-11-17 at 1752.5". It stays like
+  that, even if your rating moves later.
+- **DK to Diamond**: the front page. It opens with your progress: your rating,
+  how far it is to Diamond 1, how much you have climbed since the start, and
+  your best so far. Below that come only your Donkey Kong ranked games from the
+  start date, with your matchups and the stages to take each one to. Until John
+  sets the start date it says "Start date to be announced" and shows every
+  ranked Donkey Kong game you have played so far.
+- **DS2 Any% Hitless**: your Dark Souls runs from the hitless recorder.
+
+John sets these up, and they arrive with the automatic updates, so there is
+nothing for you to edit. The old All games, All ranked and Ranked days only
+pages come off the site the next time you run `publish.bat`.
 
 ---
 
@@ -264,13 +311,12 @@ in Notepad and change `"goal_rank"` to any rank you like, e.g. `"Gold 3"` or
 Open `publish.json` in Notepad to change things:
 
 - **`"title"`** — what shows in the browser tab. Change it to whatever you like.
-- **`"pages"`** — each entry is one page on the site, and they link to each
-  other along the top. It comes set up with *Random to Platinum*, *All games*
-  and *Ranked days only*.
-- **`"min_games"`** — hides characters and stages with fewer games than this,
-  so one lucky game cannot show up as a 100%. Set to 5.
-- **`"filters"`** — which games a page counts. `FILTERS.txt` in this folder
-  lists every one of them with an example.
+- **`"min_games"`** (on the first page in `"pages"`) — hides characters and
+  stages with fewer games than this, so one lucky game cannot show up as a
+  100%. Your challenge pages use it too.
+
+The tabs themselves come from John's challenge list, not from `"pages"`, so
+editing the other pages there no longer changes the site.
 
 Save the file, double-click `publish.bat`, and the site updates.
 

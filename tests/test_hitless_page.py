@@ -42,7 +42,7 @@ def attempt(n, end, hit=True, t=None, profile="Ds2 Hitless", trivial=False, spli
         "run_ms": 120000 * upto,
         "splits": [{"name": splits[i], "hits": 1 if first and i == first["split"] else 0,
                     "duration_ms": 120000} for i in range(upto)],
-        "trivial": trivial, "flags": [],
+        "trivial": trivial, "flags": [], "route": list(splits),
     }
 
 
@@ -78,6 +78,13 @@ class TestHitlessData(unittest.TestCase):
         self.assertEqual([r["attempt"] for r in rows], [1, 2])
         self.assertIsNone(problem)
 
+    def test_route_names_without_a_saved_route_are_padded(self):
+        rows = [attempt(1, 1)]
+        del rows[0]["route"]                      # a record from an older recorder
+        self.assertEqual(hitless.split_names(rows), ["Old Dragonslayer", "The Last Giant", "Split 3"])
+        rows.append(attempt(2, 0))
+        self.assertEqual(hitless.split_names(rows), SPLITS)
+
     def test_profile_defaults_to_the_newest_and_trivial_is_dropped(self):
         rows = [attempt(1, 1, profile="Old route"), attempt(2, 0, trivial=True),
                 attempt(3, 2)]
@@ -96,6 +103,14 @@ class TestHitlessData(unittest.TestCase):
         self.assertAlmostEqual(fun[1]["rate"], 2 / 3)
         self.assertEqual(fun[0]["median_clear_ms"], 120000)
 
+    def test_back_to_back_long_runs_are_one_stream(self):
+        """A full DS2 run takes over two hours. Back-to-back runs must not each
+        count as a new stream just because their END times are 2.5 h apart."""
+        h = 3600000
+        a, b = attempt(1, 15, hit=False, t=T0), attempt(2, 15, hit=False, t=T0 + int(2.6 * h))
+        a["started_ms"], b["started_ms"] = T0 - int(2.5 * h), T0 + 5 * 60000
+        self.assertEqual(len(hitless.streams([a, b])), 1)
+
     def test_streams_split_on_a_two_hour_gap(self):
         rows = [attempt(1, 0, t=T0), attempt(2, 0, t=T0 + 3600000),
                 attempt(3, 0, t=T0 + 3600000 * 4)]
@@ -108,7 +123,7 @@ class TestHitlessRender(unittest.TestCase):
         html = hitless.render(rows, title="DS2 Hitless", site_title="WitchStats")
         for name in SPLITS:
             self.assertIn(name, html)
-        self.assertIn("Where runs end", html)
+        self.assertIn("Where the first hit lands", html)
         self.assertIn("Hitless finishes", html)
         self.assertIn('id="runs"', html)
         self.assertIn("drill-default", html)                 # best run's panel
@@ -131,7 +146,122 @@ class TestHitlessRender(unittest.TestCase):
         rows = [attempt(i, i % 41, splits=route) for i in range(1, 300)]
         html = hitless.render(rows)
         self.assertIn("Boss 40", html)
-        self.assertIn("last 200", html)
+        self.assertIn("Progress over time", html)
+
+
+HER_ROUTE = ["Old Dragonslayer", "The Last Giant", "The Pursuer", "Woods", "The Rotten x2",
+             "Shulva", "The Rotten x2", "Dragonriders", "Looking Glass Knight", "Amana",
+             "Velstadt", "Guardian Dragon", "Giant Lord",
+             "Throne Defender & Throne Watcher", "Nashandra"]
+
+
+class TestAliceFeedback(unittest.TestCase):
+    """What Alice asked for after seeing the first version."""
+
+    def setUp(self):
+        self.rows = [attempt(i, end, splits=HER_ROUTE, profile="Hitless")
+                     for i, end in enumerate([2, 7, 8, 4, 6, 9, 0, 12], start=1)]
+        self.rows.append(attempt(9, 15, hit=False, splits=HER_ROUTE, profile="Hitless"))
+        self.html = hitless.render(self.rows, milestone="Twin Dragon Riders")
+
+    def test_milestone_tile_finds_dragonriders(self):
+        self.assertEqual(hitless.find_split(HER_ROUTE, "Twin Dragon Riders"), 7)
+        self.assertEqual(hitless.find_split(HER_ROUTE, "dragonriders"), 7)
+        self.assertIsNone(hitless.find_split(HER_ROUTE, "Fume Knight"))
+        self.assertIn("Reached Twin Dragon Riders hitless", self.html)
+
+    def test_unknown_milestone_falls_back_to_the_last_split(self):
+        html = hitless.render(self.rows, milestone="Fume Knight")
+        self.assertIn("Reached Nashandra hitless", html)
+
+    def test_tile_order(self):
+        labels = re.findall(r'<div class="label">([^<]+)</div>', self.html)
+        self.assertEqual(labels, ["Attempts", "Time in runs", "Reached Twin Dragon Riders hitless",
+                                  "Nemesis", "PB", "Hitless finishes"])
+
+    def test_repeated_split_names_are_told_apart(self):
+        names = hitless.split_names(self.rows)
+        self.assertEqual(names[4], "The Rotten x2")
+        self.assertEqual(names[6], "The Rotten x2 (2)")
+
+    def test_run_history_is_date_only_with_a_progress_bar(self):
+        runs = self.html[self.html.index('id="runs"'):self.html.index('class="card detail"')]
+        self.assertIn("<td>Nov 25</td>", runs)                   # the date, no clock time
+        self.assertNotRegex(runs, r"Nov 25, \d")
+        self.assertIn('class="frac">9/15<', runs)               # hit on split 9 of 15
+        self.assertIn('class="frac">15/15<', runs)              # the hitless finish
+        self.assertNotIn("svg class=\"dots\"", runs)            # dots column gone
+
+    def test_where_runs_end_counts_endings(self):
+        self.assertIn("How many runs took their first hit", self.html)
+
+
+def no_reset(n, hits, splits=HER_ROUTE, run_ms=9000000, t=None):
+    """A run played to the end through its hits: {split index: hits}."""
+    a = attempt(n, len(splits), hit=False, splits=splits, profile="Hitless", t=t)
+    for k, h in hits.items():
+        a["splits"][k]["hits"] = h
+    a["hits_total"] = sum(hits.values())
+    a["hitless"] = not hits
+    a["run_ms"] = run_ms
+    if hits:
+        k = min(hits)
+        a["first_hit"] = {"split": k, "name": splits[k], "at": None, "igt_ms": None,
+                          "into_split_ms": 60000}
+        a["hitless_through"] = k
+    return a
+
+
+class TestNoResetRuns(unittest.TestCase):
+    """Learning the route: runs played to the end through every hit."""
+
+    def setUp(self):
+        self.rows = [no_reset(1, {0: 2, 4: 1, 10: 2}),           # 5 hits
+                     attempt(2, 3, splits=HER_ROUTE, profile="Hitless"),   # a reset run
+                     no_reset(3, {2: 1, 10: 1}, run_ms=9500000),           # 2 hits
+                     no_reset(4, {6: 1, 13: 1}, run_ms=9100000)]           # 2 hits, faster
+        self.html = hitless.render(self.rows, milestone="Dragonriders")
+
+    def test_pb_is_fewest_hits_then_fastest(self):
+        self.assertIs(hitless.pb(self.rows), self.rows[3])
+        self.assertIn('<div class="label">PB</div><div class="value">2 hits</div>', self.html)
+
+    def test_hits_per_split_count_every_hit(self):
+        fun = hitless.funnel(self.rows, HER_ROUTE)
+        self.assertEqual(fun[10]["hits"], 3)          # 2 + 1 across the no-reset runs
+        self.assertEqual(fun[10]["played"], 3)        # the reset run never got there
+        self.assertEqual(fun[0]["played"], 4)
+        self.assertAlmostEqual(fun[0]["clean"], 0.75)
+        self.assertIn("Hits per split", self.html)
+
+    def test_first_hit_is_where_hitless_progress_stops(self):
+        fun = hitless.funnel(self.rows, HER_ROUTE)
+        self.assertEqual(fun[0]["died"], 1)
+        self.assertEqual(fun[2]["died"], 1)
+
+    def test_completed_runs_card_and_pb_first_in_details(self):
+        self.assertIn("Completed runs", self.html)
+        default = self.html[self.html.index('class="drill-default"'):]
+        self.assertIn("Attempt 4", default[:200])
+        self.assertIn("Finished with 2 hits", default[:400])
+
+    def test_a_finished_run_with_hits_shows_the_whole_bar(self):
+        bar = str(hitless._progress_bar(self.rows[0], 15))
+        self.assertIn(">15/15<", bar)
+        self.assertEqual(bar.count('fill="var(--critical)"'), 3)    # one mark per split hit
+        self.assertIn('fill-opacity="0.4"', bar)                    # after the first hit
+
+    def test_tooltips_name_the_first_hit_not_the_finish(self):
+        tip = hitless._attempt_tip(self.rows[0], HER_ROUTE)
+        self.assertIn("first hit at Old Dragonslayer, 1:00 in", tip)
+        self.assertIn("finished, 5 hits", tip)
+        self.assertNotIn("first hit at Finished", self.html)
+        self.assertIn('r="9" fill="transparent"', self.html)        # easy-to-hover target
+
+    def test_no_completed_runs_no_card(self):
+        html = hitless.render([attempt(1, 3, splits=HER_ROUTE)])
+        self.assertNotIn("Completed runs", html)
+        self.assertIn('<div class="value">--</div><div class="note">fewest hits', html)
 
 
 class TestHitlessPublish(unittest.TestCase):
@@ -174,6 +304,19 @@ class TestHitlessPublish(unittest.TestCase):
             page = fh.read()
         self.assertIn('href="index.html"', page)
         self.assertIn('aria-current="page"', page)
+
+    def test_milestone_from_publish_json(self):
+        cfg = self._config()
+        cfg["pages"][-1]["milestone"] = "pursuer"
+        written = publish.build_site(self.conn, cfg, self.out, fetch_rank=False,
+                                     base_dir=self.dir)
+        self.assertIsNone(written[-1]["note"])
+        with open(os.path.join(self.out, "ds2-hitless.html"), encoding="utf-8") as fh:
+            self.assertIn("Reached pursuer hitless", fh.read())
+        cfg["pages"][-1]["milestone"] = "Fume Knight"
+        written = publish.build_site(self.conn, cfg, self.out, fetch_rank=False,
+                                     base_dir=self.dir)
+        self.assertIn("Fume Knight", written[-1]["note"])
 
     def test_relative_data_defaults_to_the_folder_above_the_site(self):
         written = publish.build_site(self.conn, self._config(), self.out, fetch_rank=False)

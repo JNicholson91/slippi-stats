@@ -50,6 +50,7 @@ changed.
 | `rankedday` | Show or re-anchor the free-ranked-day schedule. |
 | `report CODE [-o out.html]` | A self-contained HTML dashboard, for any code. |
 | `publish [--check]` | Rebuild the site and push it to GitHub Pages. |
+| `challenge` | Where each challenge in `challenges.json` stands. |
 | `overlay [CODE]` | Serve live stream overlays for OBS on localhost. |
 
 ### Filters (work on `stats`, `games` and `report`)
@@ -651,6 +652,93 @@ rebuild always differs from the last one; a diff made only of that line is
 dropped, and publish says "Nothing changed". New games, a new rating reading or
 a new hitless attempt still commit as before.
 
+### Challenge pages
+
+A challenge is a goal, a start date and the rules, kept in `challenges.json`
+beside `publish.json`. That file is tracked, so it reaches Alice with every
+update: set a start date or add the next challenge, run `release.bat`, and her
+site picks it up on her next publish with no edit to her `publish.json`.
+
+```json
+{"id": "dk-to-diamond", "code": "WITCH#0", "name": "Donkey Kong to Diamond",
+ "short": "DK to Diamond", "goal": "Diamond 1", "character": "Donkey Kong",
+ "rules": "Donkey Kong only, ranked", "start": "2026-12-01"}
+```
+
+- `goal` is a rank name or a plain rating. `character` is one character or
+  `"random"`. `start` may be `null` while it is being decided.
+- "Complete" is the first rating reading at or over the goal, on or after the
+  start. It is stamped and stays stamped if the rating drops back, and the
+  challenge's games and readings stop there, so the page becomes the run's
+  archive. `completed` / `completed_rating` pin it by hand (Random to Plat).
+- A `challenges` list in `publish.json` overrides fields for one machine,
+  matched by `id`: `{"challenges": [{"id": "dk-to-diamond", "start": "2026-12-01"}]}`.
+- `python -m slippi_stats challenge` prints where each one stands;
+  `publish --check` validates the file.
+
+A challenge can also be a hitless run, built from hitless-recorder's attempt
+log (see Hitless pages below). It takes the hitless page's settings instead of
+a goal:
+
+```json
+{"id": "ds2-hitless", "type": "hitless", "code": "WITCH#0",
+ "name": "DS2 Any% Hitless", "short": "DS2 Any% Hitless"}
+```
+
+`data` defaults to `../hitless-recorder/data`. Any of `data`, `profile` and
+`milestone` that the challenge leaves out comes from a hitless page already in
+that machine's `publish.json`, and that page's `data` path wins, so her own
+folder layout is respected.
+
+`"challenges_only": true` at the top of `challenges.json` (it is set) makes the
+site exactly its challenges. The menu is that player's challenges in the
+order the file lists them (Random to Plat, DK to Diamond, DS2 Any% Hitless).
+The Melee and hitless pages her `publish.json` lists for that player are left
+out. The live Melee challenge is `index.html`. `"challenges_only": false` in a
+`publish.json` turns it back off on that machine.
+
+A page that publish built before and no longer builds is taken off the site.
+Every generated page carries `<body class="viz-root">`, and only top-level
+.html files with that mark are removed, from the folder and from the repo.
+A README, a CNAME or a hand-made page stays.
+
+Without `challenges_only`, for each challenge whose `code` has a Melee page on
+the site (John's site has none, so nothing changes on it):
+
+- The live challenge (under way, or not started yet) takes `index.html`. The
+  page that was there moves to `ranked.html` and becomes "All ranked" if it
+  showed ranked games. `"challenge_home": false` keeps index.html as it is and
+  gives the challenge `<id>.html` at the front of the menu instead.
+- A finished challenge becomes `<id>.html` at the end of the menu.
+- The player's other pages get a one-line banner linking to the live one.
+- A page can name a challenge itself (`{"file": "dk.html", "challenge":
+  "dk-to-diamond"}`) and is then left where it is. `"challenge_pages": false`
+  switches all of this off.
+
+A challenge page differs from a normal one where Random to Plat showed it had
+to:
+
+- A progress hero comes first: rating, points to the goal, change since the
+  start, best so far, and the road to the goal with the rank steps on it.
+  With a live rank it also prints both records, labelled: Slippi's sets this
+  season and the page's challenge games.
+- Games are ranked, in the window, on the challenge's character. Before the
+  start they are every ranked game on that character, and the hero says so.
+- The rating chart covers the challenge's window. It leaves out the placement
+  placeholder readings (the 1100 that stretched the last chart's axis) and
+  marks each season reset. The table lists the last 20 sessions.
+- Rates under 30 games are faded, every bar carries its 95% range, and the
+  matchup minimum is 20 games. The first-game tile only gets a colour once it
+  has 30 games behind it.
+- Session buckets fit the player: with long sittings, "game in session" uses
+  1, 2-3, 4-5, 6-10, 11-15 ... until the last bucket holds a real sample.
+- One-character runs drop Pick Rate, the character cards and "Mostly played".
+  In their place come Matchups (each bar links to that matchup's line over
+  time) and a counterpick grid: opponents with 20+ games, by stage, with
+  green or red where a cell is clearly above or below the overall rate.
+  Random runs keep the character cards but still drop "Mostly played".
+- No free-ranked-day block: it stays on the general pages.
+
 ### Hitless pages
 
 A page can also be built from [hitless-recorder](../hitless-recorder)'s attempt
@@ -659,20 +747,48 @@ like any other; it gets the same nav, stylesheet and theme toggle:
 
 ```json
 {"file": "ds2-hitless.html", "title": "DS2 Hitless", "type": "hitless",
- "data": "../hitless-recorder/data", "profile": "Ds2 Hitless"}
+ "data": "../hitless-recorder/data", "profile": "Hitless",
+ "milestone": "Twin Dragon Riders"}
 ```
 
 - `data` is hitless-recorder's `data` folder. Relative paths start from the
   folder `publish.json` is in.
 - `profile` is the AutoHitCounter profile to show. Leave it out to follow the
   newest attempt's profile, so a new route in a new profile takes over.
+- `milestone` picks the split for the "Reached ... hitless" tile, in your own
+  words: matching ignores spaces and capitals and accepts part of a name, so
+  "Twin Dragon Riders" finds AutoHitCounter's "Dragonriders". Leave it out for
+  the last split. A typo only changes that tile, and publish says so.
 - No connect code, no rank lookup, no filters.
 
-It shows attempts, hitless finishes, best run and nemesis; a "where runs end"
-funnel (reached hitless, ended here, rate, median in-game clear per split); a
-column per attempt showing how far it got, green on each new best; the last 40
-attempts with a dot per split; and a no-script drill-down to any of those runs'
-splits (same `:target` trick as the character drill-down).
+It covers both kinds of run: hitless attempts that reset on the first hit, and
+no-reset runs played to the end through every hit (how the route gets learned).
+
+Tiles, in Alice's order: attempts, time in runs, reached-milestone, nemesis
+(most first hits), PB (fewest hits in a completed run, faster run breaks a tie;
+"Hitless" once there is one), hitless finishes. Then:
+
+- "Where the first hit lands": one bar per split, how many runs took their
+  first hit there (in a hitless attempt, where it ends). Reached / rate /
+  median clear are in its table view.
+- "Hits per split": every hit, as hits per run among the runs that played the
+  split; total, runs and clean % in the table view.
+- "Progress over time": how far each attempt got before its first hit (faint
+  dots), a rolling average of the last 10, and the best so far as a stepped
+  green line, stream breaks marked.
+- "Completed runs" (once there is one): hits per finished run with the PB as a
+  stepped green line.
+- The run history: date, a progress bar for the whole run (solid to the first
+  hit, faint after, a red mark on every split with hits, "9/15"), where it
+  ended, hits, in-game time. Beside it, a no-script panel with any run's
+  splits and hits, opening on the PB.
+
+Repeated split names, like her two "The Rotten x2", are numbered so they read
+apart.
+
+A stream is attempts with less than two hours between one ending and the next
+starting. That is measured start to end, because a full DS2 run alone is longer
+than two hours.
 
 The page never stops a publish: a wrong `data` path renders a page saying so and
 publish prints a heads-up, and the Melee pages still go out. It is also
@@ -682,6 +798,27 @@ publishing with no new attempts changes nothing there.
 Note on what's public: the pages include opponent connect codes and Slippi
 display names in the head-to-head and recent-games tables. No Slippi user IDs,
 no file paths and no replay filenames ever reach the HTML.
+
+## Streamer.bot: start and end of stream
+
+`stream-start.bat` and `stream-end.bat` exist so that Streamer.bot can run
+them from its OBS Studio triggers, **Streaming Started** and **Streaming
+Stopped**, with Core → System → Run a Program. SETUP.md walks Alice through it.
+Both update first, as the other .bat files do, and neither waits for a key.
+
+- start: launches `overlay WITCH#0 --ranked --window stream` without opening a
+  browser. If `..\hitless-recorder` exists, it updates the recorder and runs
+  `hitless watch`. Each runs in its own minimised window. Running it twice is
+  harmless: a second server cannot bind the port and a second recorder refuses
+  its lock, so the duplicate closes. Nothing has to be up first, because the
+  OBS launcher page waits for the server and the recorder waits for
+  AutoHitCounter.
+- end: runs `publish --quiet` and appends its output to `publish.log`, which
+  is untracked, so updates never touch it. This also gives the rating log a
+  reading at the end of every stream, which the post-mortem asked for.
+- Nothing is stopped at the end of the stream. The overlay and the recorder
+  keep running until their windows are closed. The next stream start reuses
+  them.
 
 ## Updates
 

@@ -335,24 +335,20 @@ def ranked_days(conn, code, filters, limit=30):
     return _finish(rows)
 
 
-def by_session_position(conn, code, filters, gap_minutes=90, max_position=10):
-    """Win rate by how deep into a sitting each game was.
+# Candidate starts for session buckets when sessions run long. Widths grow
+# with depth because every game deep in a sitting is also a sample for each
+# position before it, so the tail is always the thin end.
+SESSION_EDGES = (1, 2, 4, 6, 11, 16, 26, 41, 61, 101, 151, 201)
 
-    Games are chained into sessions by the same quiet gap `sessions()` uses, then
-    tallied by their position in the chain: the 1st game of a session, the 2nd,
-    and so on, with everything past `max_position` collapsed into one bucket so
-    the tail keeps a usable sample size.
 
-    This is where warm-up shows up, and it is invisible in a by-hour breakdown --
-    9 PM means nothing on its own; the *first* game at 9 PM means quite a lot.
-    """
+def _session_positions(conn, code, filters, gap_minutes):
+    """(position, won) for every game, positions counted within each sitting."""
     rows = _query(conn, "g.start_utc AS start_utc, me.won AS won",
                   filters, code, order_by="g.start_utc ASC")
     gap = gap_minutes * 60
-    tally = {}
+    out = []
     last = None
     position = 0
-
     for r in rows:
         try:
             ts = datetime.fromisoformat(r["start_utc"])
@@ -363,20 +359,87 @@ def by_session_position(conn, code, filters, gap_minutes=90, max_position=10):
         else:
             position += 1
         last = ts
+        out.append((position, r["won"]))
+    return out
 
-        key = min(position, max_position + 1)
-        bucket = tally.setdefault(key, {"position": key, "games": 0, "wins": 0,
-                                        "losses": 0})
+
+def session_edges(positions, max_position=10, min_bucket_games=30, share=0.08):
+    """Bucket starts fitted to how long this player's sittings actually run.
+
+    None means the default (1, 2, ... max_position, then one "+" bucket) already
+    fits. Random to Plat is why this exists: Alice's sittings ran about 54
+    games, so the default put 82% of her games into its last bucket, "11+".
+    The tail is merged until the last bucket holds a real sample.
+    """
+    if not positions:
+        return None
+    total = len(positions)
+    beyond = sum(1 for p, _w in positions if p > max_position)
+    if beyond <= total * 0.25:
+        return None
+    floor = max(min_bucket_games, int(total * share))
+    deepest = max(p for p, _w in positions)
+    edges = [e for e in SESSION_EDGES if e <= deepest]
+
+    def count_from(start):
+        return sum(1 for p, _w in positions if p >= start)
+
+    while len(edges) > 2 and count_from(edges[-1]) < floor:
+        edges.pop()
+    return edges
+
+
+def _edge_label(start, nxt):
+    if nxt is None:
+        return "%d+" % start
+    if nxt - start == 1:
+        return str(start)
+    return "%d-%d" % (start, nxt - 1)
+
+
+def by_session_position(conn, code, filters, gap_minutes=90, max_position=10,
+                        edges=None):
+    """Win rate by how deep into a sitting each game was.
+
+    Games are chained into sessions by the same quiet gap `sessions()` uses, then
+    tallied by their position in the chain: the 1st game of a session, the 2nd,
+    and so on, with everything past `max_position` collapsed into one bucket so
+    the tail keeps a usable sample size.
+
+    `edges` replaces that with explicit bucket starts (1, 2, 4, 6, 11, ...), and
+    `edges="auto"` picks them from the player's own sittings (session_edges),
+    falling back to the default when that already fits.
+
+    This is where warm-up shows up, and it is invisible in a by-hour breakdown --
+    9 PM means nothing on its own; the *first* game at 9 PM means quite a lot.
+    """
+    positions = _session_positions(conn, code, filters, gap_minutes)
+    if edges == "auto":
+        edges = session_edges(positions, max_position=max_position)
+    if not edges:
+        edges = list(range(1, max_position + 2))
+    edges = sorted(set(int(e) for e in edges))
+    if edges[0] != 1:
+        edges = [1] + edges
+
+    tally = {}
+    for position, won in positions:
+        start = edges[0]
+        for e in edges:
+            if position >= e:
+                start = e
+        bucket = tally.setdefault(start, {"position": start, "games": 0, "wins": 0,
+                                          "losses": 0})
         bucket["games"] += 1
-        if r["won"] == 1:
+        if won == 1:
             bucket["wins"] += 1
-        elif r["won"] == 0:
+        elif won == 0:
             bucket["losses"] += 1
 
     out = [tally[k] for k in sorted(tally)]
     for r in out:
-        r["label"] = ("%d+" % (max_position + 1)
-                      if r["position"] > max_position else str(r["position"]))
+        i = edges.index(r["position"])
+        r["label"] = _edge_label(r["position"], edges[i + 1] if i + 1 < len(edges) else None)
     return _finish(out)
 
 
@@ -685,8 +748,23 @@ def running_by_character(conn, code, filters, min_games=1):
     settles, and the shape answers the question actually being asked: is this
     character getting better.
     """
+    return _running(conn, code, filters, "me.character", min_games)
+
+
+def running_by_opponent_character(conn, code, filters, min_games=1):
+    """running_by_character, keyed by the character on the other side.
+
+    For a one-character challenge the question is no longer "which of mine is
+    improving" but "which matchup is", so the same shape is drawn per
+    opponent. Rows still carry the name under "character" so the drill-down
+    code can draw either.
+    """
+    return _running(conn, code, filters, "opp.character", min_games)
+
+
+def _running(conn, code, filters, column, min_games):
     rows = _query(conn,
-                  "me.character AS character, me.won AS won, "
+                  column + " AS character, me.won AS won, "
                   "g.start_local AS start_local, g.local_date AS local_date",
                   filters, code, order_by="g.start_utc ASC")
     series = {}
@@ -740,6 +818,19 @@ def stage_by_character(conn, code, filters, min_games=3):
                   filters, code, group_by="me.character, g.stage",
                   order_by="games DESC, character ASC, stage ASC")
     return _finish([r for r in rows if r["games"] >= min_games])
+
+
+def stage_by_opponent(conn, code, filters):
+    """Opponent character x stage, every cell kept -- the caller fades thin ones.
+
+    Where to take each matchup is the question a one-character player can
+    actually act on, which makes this the main-character page's counterpick
+    map.
+    """
+    rows = _query(conn, "opp.character AS opponent_character, g.stage AS stage, " + _TALLY,
+                  filters, code, group_by="opp.character, g.stage",
+                  order_by="games DESC, opponent_character ASC, stage ASC")
+    return _finish([r for r in rows if r["opponent_character"] and r["stage"]])
 
 
 def games(conn, code, filters, limit=200, newest_first=True):

@@ -4,6 +4,7 @@ import os
 from datetime import datetime
 from html import escape
 
+from . import challenge as challenge_mod
 from . import charts, icons, ratings, stats
 
 _CSS = """
@@ -216,6 +217,51 @@ svg.chart a.row-link:focus { outline: 2px solid var(--series-1);
 .l { color: var(--critical); font-weight: 600; }
 
 p.empty { color: var(--muted); font-size: 13px; margin: 6px 0 2px; }
+
+/* Challenge pages. The hero is the first thing on the page because progress
+   toward the goal is the story; win rate and record sit below it. */
+section.card.hero { padding: 18px 22px 14px; margin-bottom: 18px; }
+.hero-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px;
+  margin-bottom: 12px; }
+.hero-status { font-size: 13px; font-weight: 650; color: var(--series-1);
+  text-transform: uppercase; letter-spacing: 0.06em; }
+.hero-rules { color: var(--text-secondary); font-size: 13px; }
+.hero-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px; margin-bottom: 6px; }
+@media (max-width: 900px) { .hero-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.hero-tiles .tile { border: none; padding: 4px 0; background: none; }
+.hero-records { color: var(--text-secondary); font-size: 12.5px; margin-top: 4px;
+  font-variant-numeric: tabular-nums; }
+.hero-records b { color: var(--text-primary); font-weight: 600; }
+.hero-note { color: var(--muted); font-size: 12.5px; margin: 8px 0 0; }
+.stamp { display: inline-block; border: 2px solid var(--good); color: var(--good);
+  border-radius: 8px; padding: 4px 12px; font-weight: 700; font-size: 15px;
+  letter-spacing: 0.02em; }
+.track { fill: var(--gridline); }
+.track-fill { fill: var(--series-1); }
+.track-done { fill: var(--good); }
+.track-tick { stroke: var(--baseline); stroke-width: 1.5; }
+.track-best { stroke: var(--text-secondary); stroke-width: 2; }
+.track-now { fill: var(--surface-1); stroke: var(--series-1); stroke-width: 3; }
+.banner { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline;
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-left: 4px solid var(--series-1); border-radius: 10px;
+  padding: 10px 14px; margin: 0 0 18px; font-size: 13.5px; }
+.banner a { color: var(--series-1); font-weight: 600; }
+/* Noise: a rate on too few games is drawn faint, and every bar carries its
+   likely range, so a 100% off three games cannot pass for a result. */
+g.mark.thin path, g.mark.thin .val { opacity: 0.45; }
+path.ci { stroke: var(--text-secondary); stroke-width: 1.5; fill: none; }
+tr.thin td { color: var(--muted); }
+line.season { stroke: var(--muted); stroke-width: 1.5; }
+.season-label { font-style: italic; }
+table.grid td.cp { text-align: center; font-variant-numeric: tabular-nums;
+  padding-right: 6px; }
+table.grid th.cp { text-align: center; }
+td.cp .n { display: block; }
+td.cp.thin { color: var(--muted); }
+td.cp.good { color: var(--good); font-weight: 600; }
+td.cp.bad { color: var(--critical); font-weight: 600; }
 footer { color: var(--muted); font-size: 12px; margin-top: 26px; }
 
 #tip { position: fixed; z-index: 9; pointer-events: none; opacity: 0;
@@ -352,8 +398,8 @@ def _sorted(rows, name_key, how):
     return sorted(rows, key=lambda r: (-(r.get("games") or 0), name_of(r)))
 
 
-def _drill_id(name):
-    return "c-" + icons.slug(name)
+def _drill_id(name, prefix="c-"):
+    return prefix + icons.slug(name)
 
 
 def _drillable(mine, running):
@@ -367,22 +413,28 @@ def _drillable(mine, running):
     return out
 
 
-def _character_card(mine, running):
+def _character_card(mine, running, title="Character Win Rate", card_id="characters",
+                    prefix="c-", table_title="Character", thin=None, ci=False,
+                    width=520, extra_hint=""):
     """Win rate by character. The bars are links into the detail card below."""
     linked = {r["character"] for r in _drillable(mine, running)}
-    hint = "Pick a character to chart it below." if linked else ""
-    return ('<section class="card" id="characters"><h2>Character Win Rate</h2>'
+    hint = " ".join(bit for bit in (
+        "Pick a character to chart it below." if linked else "", extra_hint) if bit)
+    return ('<section class="card" id="%s"><h2>%s</h2>'
             '%s%s<details class="tv"><summary>view</summary>%s</details>'
             '</section>'
-            % ('<p class="hint">%s</p>' % escape(hint) if hint else "",
+            % (escape(card_id), escape(title),
+               '<p class="hint">%s</p>' % escape(hint) if hint else "",
                charts.win_rate_bars(
-                   mine, "character", width=520, label_w=None, icon=True,
-                   href=lambda r: ("#" + _drill_id(r["character"])
+                   mine, "character", width=width, label_w=None, icon=True,
+                   thin=thin, ci=ci,
+                   href=lambda r: ("#" + _drill_id(r["character"], prefix)
                                    if r["character"] in linked else None)),
-               charts.table(mine, _rate_cols("Character", "character"))))
+               charts.table(mine, _rate_cols(table_title, "character"),
+                            row_class=_thin_row(thin))))
 
 
-def _drill_panel(run, baseline, default=False):
+def _drill_panel(run, baseline, default=False, prefix="c-", back="characters"):
     """One character's running win rate, headed by its record.
 
     The default panel is the same markup under a class the CSS shows when
@@ -395,7 +447,7 @@ def _drill_panel(run, baseline, default=False):
             '<div class="drill-head">%s'
             '<span class="drill-record">%d-%d &middot; %s</span>%s%s</div>%s</div>'
             % ("drill-default" if default else "drill-panel",
-               "" if default else 'id="%s" ' % escape(_drill_id(name)),
+               "" if default else 'id="%s" ' % escape(_drill_id(name, prefix)),
                charts.icon_name(name, run["games"]),
                run["wins"], run["losses"], _pct(run["win_rate"]),
                "" if gap is None else
@@ -403,7 +455,7 @@ def _drill_panel(run, baseline, default=False):
                 % ("good" if gap >= 0 else "bad", gap * 100)),
                ('<span class="drill-note">most played &mdash; pick another '
                 'above</span>' if default else
-                '<a class="drill-close" href="#characters">close</a>'),
+                '<a class="drill-close" href="#%s">close</a>' % escape(back)),
                # Wide enough to fill the card at the page's full width
                # (1180 less the wrap and card padding), and it scales down
                # from there on its viewBox.
@@ -411,7 +463,8 @@ def _drill_panel(run, baseline, default=False):
                                    width=1096, height=250)))
 
 
-def _character_detail(mine, running, baseline):
+def _character_detail(mine, running, baseline, title="Character Win Rate Over Time",
+                      prefix="c-", back="characters", card_id="character-detail"):
     """One full-width card holding every character's panel, one shown at a time.
 
     It lives outside the two-column row on purpose: opening a panel inside the
@@ -427,14 +480,15 @@ def _character_detail(mine, running, baseline):
     if not rows:
         return ""
 
-    panels = [_drill_panel(run, baseline) for run in rows]
+    panels = [_drill_panel(run, baseline, prefix=prefix, back=back) for run in rows]
     # Ties on games go to the alphabetically first name, as everywhere else.
     opening = min(rows, key=lambda r: (-r["games"], r["character"]))
-    panels.append(_drill_panel(opening, baseline, default=True))
+    panels.append(_drill_panel(opening, baseline, default=True, prefix=prefix,
+                               back=back))
 
-    return ('<section class="card detail" id="character-detail">'
-            '<h2>Character Win Rate Over Time</h2>%s</section>'
-            % "".join(panels))
+    return ('<section class="card detail" id="%s">'
+            '<h2>%s</h2>%s</section>'
+            % (escape(card_id), escape(title), "".join(panels)))
 
 
 def _rank_lines(goal_rank):
@@ -511,12 +565,187 @@ def _decor_card(width, height):
             % charts.witch_hat(width, height))
 
 
+
+# A rate on fewer games than this is drawn faint on challenge pages. Random to
+# Plat's "toughest matchup" rested on 5 games; 30 is where a win rate's 95%
+# range narrows to roughly +/-18 points.
+THIN_GAMES = 30
+# Matchup detail (the per-opponent lines, the counterpick grid's rows) wants
+# a real sample before it is worth a line of its own.
+MATCHUP_MIN = 20
+COUNTERPICK_CELL_MIN = 10
+RATING_TABLE_ROWS = 20
+
+
+def _thin_row(thin):
+    if not thin:
+        return None
+    return lambda r: "thin" if (r.get("games") or 0) < thin else None
+
+
+def _hero_tile(label, value, note="", cls=""):
+    return _tile(label, value, note, cls)
+
+
+def _status_text(challenge, prog):
+    status = prog["status"]
+    if status == "complete":
+        return None
+    if status == "unscheduled":
+        return "Start date to be announced"
+    if status == "upcoming":
+        return "Starts %s" % challenge["start"]
+    return "Day %d &middot; started %s" % (prog["day"], escape(challenge["start"]))
+
+
+def _hero(challenge, prog, rank_data, ov):
+    """Progress first: where the climb stands against its goal."""
+    status = prog["status"]
+    head = []
+    if status == "complete":
+        head.append('<span class="stamp">Completed %s%s</span>'
+                    % (escape(prog["completed"]),
+                       " at %.1f" % prog["completed_rating"]
+                       if prog.get("completed_rating") is not None else ""))
+        if prog.get("day"):
+            head.append('<span class="hero-rules">in %d days, from %s</span>'
+                        % (prog["day"], escape(challenge["start"])))
+    else:
+        head.append('<span class="hero-status">%s</span>' % _status_text(challenge, prog))
+    if challenge.get("rules"):
+        head.append('<span class="hero-rules">%s</span>' % escape(challenge["rules"]))
+
+    goal_name = prog["goal_name"]
+    current, best = prog.get("current"), prog.get("best")
+    tiles = []
+    running = challenge_mod.is_running(prog)
+    if current is not None:
+        tiles.append(_hero_tile("Rating", "%.1f" % current, prog.get("tier") or ""))
+    else:
+        tiles.append(_hero_tile("Rating", "--", "no reading yet"))
+    if status == "complete":
+        tiles.append(_hero_tile("Goal", goal_name, "reached", "good"))
+    elif prog.get("to_go") is not None:
+        tiles.append(_hero_tile("To %s" % goal_name, "%.0f" % prog["to_go"],
+                                "rating points to go"))
+    if running and prog.get("change") is not None:
+        change = prog["change"]
+        tiles.append(_hero_tile("Since start", "%+.1f" % change,
+                                "from %.1f" % prog["start_reading"]["rating"],
+                                "good" if change > 0 else ("bad" if change < 0 else "")))
+    if running and best is not None and status != "complete":
+        tiles.append(_hero_tile("Best so far", "%.1f" % best,
+                                "highest reading this challenge"))
+    who = challenge_mod.focus(challenge)
+
+    from . import rank as rank_mod
+    ladder = [(m, n) for m, _k, n, _c in rank_mod.TIERS if m > 0]
+    start_rating = (prog.get("start_reading") or {}).get("rating") if running else None
+    track = charts.progress_track(start_rating, current, best, prog["goal"], goal_name,
+                                  tiers=ladder, complete=status == "complete",
+                                  width=1096)
+
+    # Two records that count different things, so each says what it counts:
+    # Slippi's is sets this season, the page's is games in the challenge.
+    records = []
+    if (rank_data and rank_data.get("wins") is not None and status != "complete"
+            and running):
+        records.append("This season on Slippi: <b>%d-%d</b> sets"
+                       % (rank_data["wins"], rank_data.get("losses") or 0))
+        records.append("Challenge games: <b>%d-%d</b>"
+                       % (ov.get("wins") or 0, ov.get("losses") or 0))
+
+    note = ""
+    if not running:
+        note = ("The challenge has not started yet, so the stats below are %s. "
+                "They switch to challenge games only from the start date."
+                % ("every ranked %s game so far" % who if who else "every ranked game so far"))
+    elif status == "complete":
+        note = ("Finished: the stats below stop at the reading that crossed %s, "
+                "so this page stays as the record of the run." % goal_name)
+
+    return ('<section class="card hero feature">'
+            '<div class="hero-head">%s</div>'
+            '<div class="hero-tiles">%s</div>%s%s%s</section>'
+            % ("".join(head), "".join(tiles), track,
+               ('<div class="hero-records">%s</div>' % " &middot; ".join(records))
+               if records else "",
+               '<p class="hero-note">%s</p>' % escape(note) if note else ""))
+
+
+def _banner(banner):
+    """On a challenge player's other pages: the live challenge, one click away."""
+    if not banner:
+        return ""
+    return ('<div class="banner"><span>Current challenge:</span>'
+            '<a href="%s">%s</a><span>%s</span></div>'
+            % (escape(banner["href"]), escape(banner["title"]),
+               escape(banner.get("line") or "")))
+
+
+def _counterpick(cells, stage_order, baseline):
+    """Opponent x stage: where to take each matchup.
+
+    Rows are the opponents with a real sample, columns the stages in order of
+    games played. A cell under COUNTERPICK_CELL_MIN games is printed but faded;
+    well clear of the overall rate it is marked green or red.
+    """
+    by_opp = {}
+    for c in cells:
+        by_opp.setdefault(c["opponent_character"], {})[c["stage"]] = c
+    totals = sorted(((sum(v["games"] for v in row.values()), opp)
+                     for opp, row in by_opp.items()), reverse=True)
+    opps = [opp for games, opp in totals if games >= MATCHUP_MIN][:10]
+    if not opps or not stage_order:
+        return '<p class="empty">No matchup has %d games yet.</p>' % MATCHUP_MIN
+    head = "".join('<th class="cp">%s</th>' % escape(st) for st in stage_order)
+    body = []
+    for opp in opps:
+        row = by_opp[opp]
+        tds = []
+        for st in stage_order:
+            c = row.get(st)
+            if not c:
+                tds.append('<td class="cp thin">&middot;</td>')
+                continue
+            cls = "cp"
+            if c["games"] < COUNTERPICK_CELL_MIN:
+                cls += " thin"
+            elif baseline is not None and c.get("ci_low") is not None:
+                if c["ci_low"] > baseline:
+                    cls += " good"
+                elif c["ci_high"] < baseline:
+                    cls += " bad"
+            tds.append('<td class="%s" title="%s: %d-%d">%s<span class="n">%d</span></td>'
+                       % (cls, escape("%s on %s" % (opp, st)), c["wins"], c["losses"],
+                          "%.0f%%" % (c["win_rate"] * 100), c["games"]))
+        body.append("<tr><td>%s</td>%s</tr>" % (charts.icon_name(opp), "".join(tds)))
+    return ('<table class="grid"><thead><tr><th>Opponent</th>%s</tr></thead>'
+            '<tbody>%s</tbody></table>' % (head, "".join(body)))
+
+
 def render(conn, code, filters, min_games=1, recent=40, short_under=None,
            long_over=None, nav=None, site_title=None, rank_data=None,
-           decoration=None, sort="rate", goal_rank=None):
+           decoration=None, sort="rate", goal_rank=None, challenge=None,
+           progress=None, seasons=None, banner=None):
+    """The dashboard for one code.
+
+    With `challenge` (and its `progress` from challenge.progress) the page
+    becomes that challenge's page: a progress hero first, the rating chart
+    cut to the challenge's window with season resets marked, rates under
+    THIN_GAMES faded and every bar carrying its 95% range, and the modules
+    chosen by the rules -- a one-character run trades the pick-rate and
+    character cards for matchup and counterpick detail, a random run keeps
+    them. `filters` should already be the challenge's (challenge.filters_for).
+    """
     if sort not in SORTS:
         raise ValueError("unknown sort %r -- pick one of %s"
                          % (sort, ", ".join(SORTS)))
+    if challenge is not None and progress is None:
+        progress = challenge_mod.progress(conn, challenge)
+    focus = challenge_mod.focus(challenge)
+    thin = THIN_GAMES if challenge else None
+    ci = bool(challenge)
     ov = stats.overview(conn, code, filters)
     # Streaks and opponents count sets when every game on the page is ranked:
     # rating moves per set, and a set is what a viewer means by a win. On a
@@ -540,7 +769,8 @@ def render(conn, code, filters, min_games=1, recent=40, short_under=None,
     stage = _sorted(stats.by_stage(conn, code, filters, min_games=min_games),
                     "stage", sort)
     weekday = stats.by_weekday(conn, code, filters)
-    position = stats.by_session_position(conn, code, filters)
+    position = stats.by_session_position(conn, code, filters,
+                                         edges="auto" if challenge else None)
     elapsed = stats.by_session_minutes(conn, code, filters)
     length = stats.by_game_length(conn, code, filters)
     band_rows = stats.game_length_bands(conn, code, filters,
@@ -551,7 +781,9 @@ def render(conn, code, filters, min_games=1, recent=40, short_under=None,
     # count toward each point's character, not which readings exist.
     # One point per sitting, not per reading: the overlay logs a reading after
     # every set, and thirty of those inside one evening land on the same pixel.
-    rating_rows = ratings.by_session(conn, code, mode=filters.mode)
+    rating_rows = ratings.by_session(
+        conn, code, mode=filters.mode,
+        keep=challenge_mod.reading_keep(progress) if challenge else None)
     rday = stats.by_ranked_day(conn, code, filters)
     rday_list = stats.ranked_days(conn, code, filters, limit=10)
     cold = stats.first_game_of_session(conn, code, filters)
@@ -559,7 +791,8 @@ def render(conn, code, filters, min_games=1, recent=40, short_under=None,
                  if by_sets else
                  stats.by_opponent(conn, code, filters,
                                    min_games=max(2, min_games), limit=20))
-    grid = stats.matchups(conn, code, filters, min_games=max(3, min_games), limit=30)
+    grid_min = MATCHUP_MIN if challenge else max(3, min_games)
+    grid = stats.matchups(conn, code, filters, min_games=grid_min, limit=30)
     sess = stats.sessions(conn, code, filters)
     recent_games = stats.games(conn, code, filters, limit=recent)
 
@@ -569,7 +802,8 @@ def render(conn, code, filters, min_games=1, recent=40, short_under=None,
     unit = "sets" if by_sets else "games"
 
     tiles = [
-        _tile("Games", "{:,}".format(games), ov.get("filters") or ""),
+        _tile("Challenge games" if challenge and challenge_mod.is_running(progress)
+              else "Games", "{:,}".format(games), ov.get("filters") or ""),
         _tile("Record", "%d-%d" % (ov.get("wins") or 0, ov.get("losses") or 0),
               "wins - losses"),
         _tile("Win rate", _pct(rate), "across %s games" % "{:,}".format(games),
@@ -584,41 +818,49 @@ def render(conn, code, filters, min_games=1, recent=40, short_under=None,
               "good" if cur > 0 else ("bad" if cur < 0 else "")),
         _tile("First game cold", _pct(cold["win_rate"]) if cold else "--",
               "game 1 of a session (%d)" % cold["games"] if cold else "",
-              "good" if cold and (cold["win_rate"] or 0) > (rate or 0) else "bad"),
+              # A colour is a verdict; on a challenge page it waits for a sample.
+              "" if not cold or (thin and cold["games"] < thin) else
+              ("good" if (cold["win_rate"] or 0) > (rate or 0) else "bad")),
     ]
 
     where = str((decoration or {}).get("where", "off")).lower()
     tiles_html = '<div class="tiles">%s</div>' % "".join(tiles)
+    lead = []
+    if challenge:
+        lead.append(_hero(challenge, progress, rank_data, ov))
+    else:
+        lead.append(_banner(banner))
     if where == "top":
         # Beside the tiles, filling the column their four-across grid leaves
         # over and matching their height.
-        body = ['<div class="stats-row">%s%s</div>'
-                % (tiles_html, _decor_card(280, 230))]
+        body = lead + ['<div class="stats-row">%s%s</div>'
+                       % (tiles_html, _decor_card(280, 230))]
     else:
-        body = [tiles_html]
+        body = lead + [tiles_html]
         if where == "stats":
             # Alice's second spot: directly under the main stats.
             body.append(_decor_card(460, 240))
 
-    body.append(
-        '<section class="card feature"><h2>Free ranked days</h2>'
-        '<p class="hint">%s</p>'
-        '<div class="split">'
-        '<div>%s<details class="tv"><summary>view</summary>%s</details></div>'
-        '<div><h3>Your last ranked days</h3>%s</div>'
-        '</div></section>'
-        % (escape("Ranked days run %s." % filters.rd.describe()),
-           charts.win_rate_bars(rday, "window", width=520, label_w=120),
-           charts.table(rday, _rate_cols("Window", "window")),
-           charts.table(
-               rday_list,
-               [("ranked_date", "Ranked day", False, None),
-                ("weekday_name", "", False, lambda r: r["weekday_name"][:3]),
-                ("games", "Games", True, None),
-                ("wins", "W", True, None),
-                ("losses", "L", True, None),
-                ("win_rate", "Win %", True, lambda r: _pct(r["win_rate"]))],
-               empty="No games on a ranked day yet.")))
+    if not challenge:
+        body.append(
+            '<section class="card feature"><h2>Free ranked days</h2>'
+            '<p class="hint">%s</p>'
+            '<div class="split">'
+            '<div>%s<details class="tv"><summary>view</summary>%s</details></div>'
+            '<div><h3>Your last ranked days</h3>%s</div>'
+            '</div></section>'
+            % (escape("Ranked days run %s." % filters.rd.describe()),
+               charts.win_rate_bars(rday, "window", width=520, label_w=120),
+               charts.table(rday, _rate_cols("Window", "window")),
+               charts.table(
+                   rday_list,
+                   [("ranked_date", "Ranked day", False, None),
+                    ("weekday_name", "", False, lambda r: r["weekday_name"][:3]),
+                    ("games", "Games", True, None),
+                    ("wins", "W", True, None),
+                    ("losses", "L", True, None),
+                    ("win_rate", "Win %", True, lambda r: _pct(r["win_rate"]))],
+                   empty="No games on a ranked day yet.")))
 
     # One hidden copy of every icon the page needs, drawn from by <use>.
     # Every source, not just the charts: the tables are not filtered by
@@ -634,15 +876,26 @@ def render(conn, code, filters, min_games=1, recent=40, short_under=None,
     body.append(icons.sprite([n for n in named if n]))
 
     if rating_rows:
-        tier_lines, goal_line = _rank_lines(goal_rank)
-        body.append(_card(
-            "Rating over time",
-            _goal_note(goal_line, rating_rows).strip(),
-            charts.rating_line(rating_rows, width=900,
-                               tiers=tier_lines, goal=goal_line),
-            charts.table(
-                list(reversed(rating_rows)),
-                [("taken_at", "When", False,
+        if challenge:
+            tier_lines, _unused = _rank_lines(None)
+            goal_line = (progress["goal"], progress["goal_name"])
+            rating_hint = ("Readings from the start of the challenge%s. Placement "
+                           "readings after a season reset are left out."
+                           % (" to the one that crossed %s" % progress["goal_name"]
+                              if progress["status"] == "complete" else ""))
+            if not challenge_mod.is_running(progress):
+                rating_hint = _goal_note(goal_line, rating_rows).strip()
+        else:
+            tier_lines, goal_line = _rank_lines(goal_rank)
+            rating_hint = _goal_note(goal_line, rating_rows).strip()
+        shown = list(reversed(rating_rows))
+        if challenge and len(shown) > RATING_TABLE_ROWS:
+            # The chart keeps the whole climb; the table is for "what happened
+            # lately", and unbounded it was most of the page's weight.
+            shown = shown[:RATING_TABLE_ROWS]
+            rating_hint += " The table lists the last %d sessions." % RATING_TABLE_ROWS
+        rating_cols = [
+                 ("taken_at", "When", False,
                   lambda r: r["taken_at"].replace("T", "  ")),
                  ("rating", "Rating", True, lambda r: "%.1f" % r["rating"]),
                  ("delta", "Change", True,
@@ -657,55 +910,105 @@ def render(conn, code, filters, min_games=1, recent=40, short_under=None,
                  ("games", "Games", True,
                   lambda r: "{:,}".format(r["games"]) if r["games"] else ""),
                  ("win_rate", "Win %", True,
-                  lambda r: _pct(r["win_rate"]) if r["games"] else "")],
+                  lambda r: _pct(r["win_rate"]) if r["games"] else "")]
+        if challenge:
+            # One character, or a random draw: "mostly played" says nothing.
+            rating_cols = [c for c in rating_cols if c[0] != "main_character"]
+        body.append(_card(
+            "Rating over time",
+            rating_hint,
+            charts.rating_line(rating_rows, width=900, icon=not challenge,
+                               tiers=tier_lines, goal=goal_line,
+                               seasons=seasons),
+            charts.table(
+                shown,
+                rating_cols,
                 empty="No readings yet.")))
 
     picked_total = sum(r["games"] for r in usage) or 1
-    body.append(_card(
-        "Pick Rate", "",
-        charts.count_bars(usage, "character", width=900, label_w=None, icon=True),
-        charts.table(
-            usage,
-            [("character", "Character", False, None),
-             ("games", "Games", True, None),
-             ("share", "Share", True,
-              lambda r: charts.share_text(r["games"], picked_total)),
-             ("wins", "W", True, None),
-             ("losses", "L", True, None),
-             ("win_rate", "Win %", True, lambda r: _pct(r["win_rate"]))],
-            empty="No games matched these filters.")))
+    if not focus:
+        body.append(_card(
+            "Pick Rate", "",
+            charts.count_bars(usage, "character", width=900, label_w=None, icon=True),
+            charts.table(
+                usage,
+                [("character", "Character", False, None),
+                 ("games", "Games", True, None),
+                 ("share", "Share", True,
+                  lambda r: charts.share_text(r["games"], picked_total)),
+                 ("wins", "W", True, None),
+                 ("losses", "L", True, None),
+                 ("win_rate", "Win %", True, lambda r: _pct(r["win_rate"]))],
+                empty="No games matched these filters.")))
 
-    # Who you play, then who you play against, then where -- each card answers
-    # the question the one before it raises.
-    body.append('<div class="cols">')
-    body.append(_character_card(mine, running))
-    body.append(_card(
-        "VS Character Win Rate", "",
-        charts.win_rate_bars(theirs, "character", width=520, label_w=None, icon=True),
-        charts.table(theirs, _rate_cols("Opponent picks", "character"))))
-    body.append('</div>')
+    noise_hint = ("Faded: under %d games. The line through each bar is its likely "
+                  "range (95%%)." % THIN_GAMES) if challenge else ""
+    if focus:
+        # One character all the way: the questions are which matchups, and
+        # where to take them. Their bars link to each matchup's line below.
+        opp_running = stats.running_by_opponent_character(
+            conn, code, filters, min_games=MATCHUP_MIN)
+        body.append(_character_card(
+            theirs, opp_running, title="Matchups", card_id="matchups",
+            prefix="o-", table_title="Opponent picks", thin=thin, ci=ci,
+            width=900, extra_hint=noise_hint))
+        body.append(_character_detail(
+            theirs, opp_running, ov.get("win_rate"),
+            title="Matchup win rate over time", prefix="o-", back="matchups",
+            card_id="matchup-detail"))
+    else:
+        # Who you play, then who you play against, then where -- each card
+        # answers the question the one before it raises.
+        body.append('<div class="cols">')
+        body.append(_character_card(mine, running, thin=thin, ci=ci))
+        body.append(_card(
+            "VS Character Win Rate", noise_hint,
+            charts.win_rate_bars(theirs, "character", width=520, label_w=None,
+                                 icon=True, thin=thin, ci=ci),
+            charts.table(theirs, _rate_cols("Opponent picks", "character"),
+                         row_class=_thin_row(thin))))
+        body.append('</div>')
 
-    # The drill-down sits below the row it is driven from, full width.
-    body.append(_character_detail(mine, running, ov.get("win_rate")))
+        # The drill-down sits below the row it is driven from, full width.
+        body.append(_character_detail(mine, running, ov.get("win_rate")))
 
     body.append(_card(
-        "Win rate by stage", "",
-        charts.win_rate_bars(stage, "stage", width=900, label_w=170),
-        charts.table(stage, _rate_cols("Stage", "stage"))))
+        "Win rate by stage", noise_hint if focus else "",
+        charts.win_rate_bars(stage, "stage", width=900, label_w=170,
+                             thin=thin, ci=ci),
+        charts.table(stage, _rate_cols("Stage", "stage"),
+                     row_class=_thin_row(thin))))
+
+    if focus:
+        stage_order = [r["stage"] for r in sorted(
+            stats.by_stage(conn, code, filters), key=lambda r: -r["games"])][:6]
+        body.append(
+            '<section class="card"><h2>Counterpicks: matchup by stage</h2>'
+            '<p class="hint">%s</p>%s</section>'
+            % (escape("Opponents with %d+ games, by stage. Green and red: clearly "
+                      "above or below %s's overall %s. Faded: under %d games."
+                      % (MATCHUP_MIN, focus, _pct(ov.get("win_rate")),
+                         COUNTERPICK_CELL_MIN)),
+               _counterpick(stats.stage_by_opponent(conn, code, filters),
+                            stage_order, ov.get("win_rate"))))
 
     # The two session views sit together: games played, then hours elapsed.
     # They are the same sitting measured two ways, so they belong side by side.
     body.append('<div class="cols">')
     body.append(_card(
         "Win rate over the length of a session", "",
-        charts.win_rate_columns(elapsed, "label", width=520, label_chars=None),
-        charts.table(elapsed, _rate_cols("Time into session", "label"))))
+        charts.win_rate_columns(elapsed, "label", width=520, label_chars=None,
+                                thin=thin, ci=ci),
+        charts.table(elapsed, _rate_cols("Time into session", "label"),
+                     row_class=_thin_row(thin))))
     body.append(_card(
         "Win rate as a session goes on",
         "Game 1 of a sitting, game 2, and so on. A new session starts after a "
         "90 minute gap.",
-        charts.win_rate_columns(position, "label", width=520, label_chars=None),
-        charts.table(position, _rate_cols("Game in session", "label"))))
+        charts.win_rate_columns(position, "label", width=520, label_chars=None,
+                                thin=thin, ci=ci),
+        charts.table(position, _rate_cols("Game in session", "label"),
+                     row_class=_thin_row(thin))))
     body.append('</div>')
 
     body.append(_card(
@@ -727,19 +1030,20 @@ def render(conn, code, filters, min_games=1, recent=40, short_under=None,
         charts.table(week, _rate_cols("Week of", "week"),
                      empty="Not enough weeks yet.")))
 
-    body.append('<section class="card"><h2>Toughest and easiest matchups</h2>'
-                '<p class="hint">%d games minimum.</p>%s'
-                '</section>' % (max(3, min_games), charts.table(
-                    sorted(grid, key=lambda r: (r["win_rate"] or 0)),
-                    [("character", "You play", False,
-                      lambda r: charts.icon_name(r["character"])),
-                     ("opponent_character", "They play", False,
-                      lambda r: charts.icon_name(r["opponent_character"])),
-                     ("games", "Games", True, None),
-                     ("wins", "W", True, None),
-                     ("losses", "L", True, None),
-                     ("win_rate", "Win %", True, lambda r: _pct(r["win_rate"]))],
-                    empty="No matchup has enough games yet.")))
+    if not focus:
+        body.append('<section class="card"><h2>Toughest and easiest matchups</h2>'
+                    '<p class="hint">%d games minimum.</p>%s'
+                    '</section>' % (grid_min, charts.table(
+                        sorted(grid, key=lambda r: (r["win_rate"] or 0)),
+                        [("character", "You play", False,
+                          lambda r: charts.icon_name(r["character"])),
+                         ("opponent_character", "They play", False,
+                          lambda r: charts.icon_name(r["opponent_character"])),
+                         ("games", "Games", True, None),
+                         ("wins", "W", True, None),
+                         ("losses", "L", True, None),
+                         ("win_rate", "Win %", True, lambda r: _pct(r["win_rate"]))],
+                        empty="No matchup has enough games yet.")))
 
     body.append('<section class="card"><h2>Most-played opponents</h2>'
                 '%s'
@@ -754,11 +1058,7 @@ def render(conn, code, filters, min_games=1, recent=40, short_under=None,
                      ("win_rate", "Win %", True, lambda r: _pct(r["win_rate"]))],
                     empty="No repeat opponents."))
 
-    body.append('<section class="card"><h2>Recent sessions</h2>'
-                '%s'
-                '</section>' % charts.table(
-                    list(reversed(sess))[:25],
-                    [("local_date", "Date", False, None),
+    session_cols = [("local_date", "Date", False, None),
                      ("main_character", "Mostly played", False,
                       lambda r: charts.icon_name(
                           r["main_character"], r.get("main_character_games"),
@@ -768,7 +1068,13 @@ def render(conn, code, filters, min_games=1, recent=40, short_under=None,
                      ("losses", "L", True, None),
                      ("win_rate", "Win %", True, lambda r: _pct(r["win_rate"])),
                      ("duration_minutes", "Length", True,
-                      lambda r: "%d min" % round(r["duration_minutes"]))],
+                      lambda r: "%d min" % round(r["duration_minutes"]))]
+    if challenge:
+        session_cols = [c for c in session_cols if c[0] != "main_character"]
+    body.append('<section class="card"><h2>Recent sessions</h2>'
+                '%s'
+                '</section>' % charts.table(
+                    list(reversed(sess))[:25], session_cols,
                     empty="No sessions."))
 
     body.append('<section class="card"><h2>Last %d games</h2>'
@@ -808,7 +1114,7 @@ def render(conn, code, filters, min_games=1, recent=40, short_under=None,
 <body class="viz-root">
 <div class="wrap">
 <header class="top">
-  <h1>%(code)s <span class="name">%(name)s</span></h1>
+  <h1>%(heading)s <span class="name">%(name)s</span></h1>
   %(rank)s
   <button class="theme" id="theme" type="button">Toggle theme</button>
 </header>
@@ -823,10 +1129,15 @@ def render(conn, code, filters, min_games=1, recent=40, short_under=None,
 </body>
 </html>
 """ % {
-        "code": escape(ov.get("code") or code),
-        "name": escape(_display_name(conn, code) or ""),
-        "page_title": escape(site_title or ("Slippi stats -- %s"
-                                            % (ov.get("code") or code))),
+        # A challenge page is titled by the challenge, not by an in-game tag
+        # that changed ten times during the last one.
+        "heading": escape(challenge["name"] if challenge else (ov.get("code") or code)),
+        "name": escape((ov.get("code") or code) if challenge
+                       else (_display_name(conn, code) or "")),
+        "page_title": escape(
+            ("%s -- %s" % (challenge["name"], site_title or (ov.get("code") or code)))
+            if challenge else
+            (site_title or ("Slippi stats -- %s" % (ov.get("code") or code)))),
         "games": "{:,}".format(games),
         "filters": escape(ov.get("filters") or "all games"),
         "gen": generated,

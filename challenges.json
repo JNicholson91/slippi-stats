@@ -1,0 +1,35 @@
+{
+  "challenges_only": true,
+  "challenges": [
+    {
+      "id": "random-to-plat",
+      "code": "WITCH#0",
+      "name": "Random to Plat",
+      "short": "Random to Plat",
+      "goal": "Platinum 1",
+      "character": "random",
+      "rules": "Random character select, ranked",
+      "start": "2026-07-12",
+      "completed": "2026-11-17",
+      "completed_rating": 1752.5
+    },
+    {
+      "id": "dk-to-diamond",
+      "code": "WITCH#0",
+      "name": "Donkey Kong to Diamond",
+      "short": "DK to Diamond",
+      "goal": "Diamond 1",
+      "character": "Donkey Kong",
+      "rules": "Donkey Kong only, ranked",
+      "start": null
+    },
+    {
+      "id": "ds2-hitless",
+      "type": "hitless",
+      "code": "WITCH#0",
+      "name": "DS2 Any% Hitless",
+      "short": "DS2 Any% Hitless",
+      "rules": "Dark Souls II: Scholar of the First Sin, Any%, no hits"
+    }
+  ]
+}

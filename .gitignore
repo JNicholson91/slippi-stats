@@ -11,6 +11,7 @@
 !/README.md
 !/SETUP.md
 !/ratings.csv
+!/challenges.json
 # John's side only.
 /release.bat
 /no-updates
